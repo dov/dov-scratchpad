@@ -36,6 +36,7 @@ import com.dovgro.scratchpad.data.Repo
 import com.dovgro.scratchpad.data.State
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
@@ -70,24 +71,32 @@ private val thumbs = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap) = value.byteCount
 }
 
-private suspend fun loadThumb(repo: Repo, item: Item): Bitmap? = withContext(Dispatchers.IO) {
-    thumbs.get(item.id)?.let { return@withContext it }
+/** Decodes an image file, downsampled so its longer side is about [maxDim] px, honouring EXIF rotation. */
+suspend fun decodeBitmap(file: File, maxDim: Int): Bitmap? = withContext(Dispatchers.IO) {
     try {
-        val f = repo.ensureBlob(item)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(f.path, bounds)
+        BitmapFactory.decodeFile(file.path, bounds)
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 900) sample *= 2
-        var bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@withContext null
-        val rot = when (ExifInterface(f.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxDim) sample *= 2
+        var bmp = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return@withContext null
+        val rot = when (ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
             ExifInterface.ORIENTATION_ROTATE_90 -> 90f
             ExifInterface.ORIENTATION_ROTATE_180 -> 180f
             ExifInterface.ORIENTATION_ROTATE_270 -> 270f
             else -> 0f
         }
         if (rot != 0f) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot) }, true)
-        thumbs.put(item.id, bmp)
         bmp
+    } catch (e: Exception) {
+        null
+    }
+}
+
+private suspend fun loadThumb(repo: Repo, item: Item): Bitmap? = withContext(Dispatchers.IO) {
+    thumbs.get(item.id)?.let { return@withContext it }
+    try {
+        decodeBitmap(repo.ensureBlob(item), 900)?.also { thumbs.put(item.id, it) }
     } catch (e: Exception) {
         null
     }

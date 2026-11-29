@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dovgro.scratchpad.data.Item
 import com.dovgro.scratchpad.data.Repo
+import com.dovgro.scratchpad.data.State
 import com.dovgro.scratchpad.data.SyncStatus
 import java.text.DateFormat
 import java.util.Date
@@ -54,6 +55,7 @@ fun ChatScreen(
     val token by repo.token.collectAsState()
     var showSettings by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<Item?>(null) }
+    var viewerId by remember { mutableStateOf<String?>(null) }
     val rows = remember(items) { rows(items) }
     val list = rememberLazyListState()
 
@@ -61,6 +63,7 @@ fun ChatScreen(
     val lastId = items.lastOrNull()?.id
     LaunchedEffect(lastId) { if (rows.isNotEmpty()) list.scrollToItem(rows.lastIndex) }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
         TopBar(status, onSettings = { showSettings = true }, onSync = { repo.syncAsync() })
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -76,13 +79,19 @@ fun ChatScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        is Row.Msg -> Bubble(repo, row.item, onOpen = { onOpen(row.item) }, onShare = { onShare(row.item) },
+                        is Row.Msg -> Bubble(repo, row.item, onOpen = { if (row.item.isImage) viewerId = row.item.id else onOpen(row.item) }, onShare = { onShare(row.item) },
                             onCopy = { onCopy(row.item) }, onDelete = { confirmDelete = row.item })
                     }
                 }
             }
         }
         Composer(onSend = { repo.addText(it) }, onAttach = onAttach)
+    }
+    viewerId?.let { id ->
+        val images = items.filter { it.isImage && it.state != State.FAILED }
+        if (images.none { it.id == id }) viewerId = null
+        else ImageViewer(repo, images, id, onShare = onShare, onClose = { viewerId = null })
+    }
     }
 
     confirmDelete?.let { item ->
