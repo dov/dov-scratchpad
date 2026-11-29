@@ -67,43 +67,55 @@ class Repo private constructor(context: Context) {
     }
 
     /** Copies a shared/picked file into the outbox right away (the URI grant may not last). */
-    suspend fun addUri(uri: Uri, caption: String? = null) = withContext(Dispatchers.IO) {
-        val id = UUID.randomUUID().toString()
-        val out = File(ctx.filesDir, "outbox/$id")
-        try {
-            var name: String? = null
+    suspend fun addUri(uri: Uri, caption: String? = null) {
+        var name: String? = null
+        withContext(Dispatchers.IO) {
             ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) name = it.getString(0)
             }
-            name = name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-            val md = MessageDigest.getInstance("SHA-256")
-            var size = 0L
-            val input = ctx.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
-            input.use { i ->
-                out.outputStream().use { o ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = i.read(buf)
-                        if (n < 0) break
-                        md.update(buf, 0, n); o.write(buf, 0, n); size += n
-                        if (size > Config.MAX_FILE_BYTES) throw FileTooLarge(name!!)
-                    }
-                }
-            }
-            val mime = ctx.contentResolver.getType(uri)
-                ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name!!.substringAfterLast('.', "").lowercase())
-                ?: "application/octet-stream"
-            val sha = md.digest().joinToString("") { "%02x".format(it) }
-            db.insert(Item(id = id, kind = "file", text = caption?.trim()?.ifEmpty { null }, name = name, mime = mime,
-                size = size, sha256 = sha, createdAt = System.currentTimeMillis(),
-                state = State.PENDING_ADD, localPath = out.path))
-            reload(); syncAsync()
-        } catch (e: FileTooLarge) {
-            out.delete(); messages.tryEmit("${e.message} is too large (max 100 MB)")
-        } catch (e: Exception) {
-            out.delete(); messages.tryEmit("Could not read the file: ${e.message}")
+        }
+        val n = name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+        addStream(n, ctx.contentResolver.getType(uri), caption) {
+            ctx.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
         }
     }
+
+    /** Adds a file we made ourselves (e.g. a processed camera photo). The caller deletes [file] afterwards. */
+    suspend fun addFile(file: File, name: String, mime: String, caption: String? = null) =
+        addStream(name, mime, caption) { file.inputStream() }
+
+    private suspend fun addStream(name: String, mimeHint: String?, caption: String?, open: () -> java.io.InputStream) =
+        withContext(Dispatchers.IO) {
+            val id = UUID.randomUUID().toString()
+            val out = File(ctx.filesDir, "outbox/$id")
+            try {
+                val md = MessageDigest.getInstance("SHA-256")
+                var size = 0L
+                open().use { i ->
+                    out.outputStream().use { o ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = i.read(buf)
+                            if (n < 0) break
+                            md.update(buf, 0, n); o.write(buf, 0, n); size += n
+                            if (size > Config.MAX_FILE_BYTES) throw FileTooLarge(name)
+                        }
+                    }
+                }
+                val mime = mimeHint
+                    ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+                    ?: "application/octet-stream"
+                val sha = md.digest().joinToString("") { "%02x".format(it) }
+                db.insert(Item(id = id, kind = "file", text = caption?.trim()?.ifEmpty { null }, name = name, mime = mime,
+                    size = size, sha256 = sha, createdAt = System.currentTimeMillis(),
+                    state = State.PENDING_ADD, localPath = out.path))
+                reload(); syncAsync()
+            } catch (e: FileTooLarge) {
+                out.delete(); messages.tryEmit("${e.message} is too large (max 100 MB)")
+            } catch (e: Exception) {
+                out.delete(); messages.tryEmit("Could not read the file: ${e.message}")
+            }
+        }
 
     /** Hides the item at once; the server delete happens in the next sync. */
     fun delete(item: Item) {

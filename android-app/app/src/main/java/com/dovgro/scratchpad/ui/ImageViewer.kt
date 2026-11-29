@@ -60,8 +60,9 @@ private fun ViewerPage(repo: Repo, item: Item) {
     }
 }
 
+/** A picture fitted to the space: pinch or double-tap to zoom, drag to pan (one finger only pans when zoomed in). */
 @Composable
-private fun Zoomable(bmp: Bitmap, description: String?) {
+fun Zoomable(bmp: Bitmap, description: String?) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     BoxWithConstraints(Modifier.fillMaxSize()) {

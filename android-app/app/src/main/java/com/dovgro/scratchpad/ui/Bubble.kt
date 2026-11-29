@@ -2,8 +2,6 @@ package com.dovgro.scratchpad.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.util.LruCache
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -32,6 +30,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dovgro.scratchpad.data.Item
+import com.dovgro.scratchpad.data.Photo
 import com.dovgro.scratchpad.data.Repo
 import com.dovgro.scratchpad.data.State
 import kotlinx.coroutines.Dispatchers
@@ -80,13 +79,8 @@ suspend fun decodeBitmap(file: File, maxDim: Int): Bitmap? = withContext(Dispatc
         while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxDim) sample *= 2
         var bmp = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: return@withContext null
-        val rot = when (ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-            else -> 0f
-        }
-        if (rot != 0f) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot) }, true)
+        val o = Photo.orientation(file)
+        if (o != 1) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Photo.orientationMatrix(o), true)
         bmp
     } catch (e: Exception) {
         null
@@ -103,7 +97,7 @@ private suspend fun loadThumb(repo: Repo, item: Item): Bitmap? = withContext(Dis
 }
 
 @Composable
-private fun Thumb(repo: Repo, item: Item, onClick: () -> Unit) {
+private fun Thumb(repo: Repo, item: Item, onClick: () -> Unit, onLongClick: () -> Unit) {
     var bmp by remember(item.id) { mutableStateOf(thumbs.get(item.id)) }
     LaunchedEffect(item.id) { if (bmp == null) bmp = loadThumb(repo, item) }
     val b = bmp
@@ -114,7 +108,7 @@ private fun Thumb(repo: Repo, item: Item, onClick: () -> Unit) {
             Text(item.name ?: "", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         }
     } else {
-        Image(b.asImageBitmap(), item.name, Modifier.width(240.dp).heightIn(max = 360.dp).clip(shape).combinedClickable(onClick = onClick),
+        Image(b.asImageBitmap(), item.name, Modifier.width(240.dp).heightIn(max = 360.dp).clip(shape).combinedClickable(onClick = onClick, onLongClick = onLongClick),
             contentScale = ContentScale.Fit)
     }
 }
@@ -133,7 +127,7 @@ fun humanSize(n: Long): String {
 @Composable
 fun Bubble(
     repo: Repo, item: Item,
-    onOpen: () -> Unit, onShare: () -> Unit, onCopy: () -> Unit, onDelete: () -> Unit,
+    onOpen: () -> Unit, onShare: () -> Unit, onCopy: () -> Unit, onCopyImage: () -> Unit, onSave: () -> Unit, onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val time = remember(item.createdAt) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(item.createdAt)) }
@@ -145,8 +139,8 @@ fun Bubble(
         ) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).width(IntrinsicSize.Max)) {
                 if (item.isFile) {
-                    if (item.isImage) Thumb(repo, item, onOpen)
-                    else Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen).padding(vertical = 4.dp),
+                    if (item.isImage) Thumb(repo, item, onOpen, onLongClick = { menu = true })
+                    else Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { menu = true }).padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(if (item.mime?.startsWith("video/") == true) "🎞" else "📄", fontSize = 24.sp)
                         Text(item.name ?: "file", color = MaterialTheme.colorScheme.primary,
@@ -170,7 +164,9 @@ fun Bubble(
             }
             DropdownMenu(menu, { menu = false }) {
                 if (!item.text.isNullOrEmpty()) DropdownMenuItem({ Text("Copy text") }, { menu = false; onCopy() })
-                if (item.isFile && item.state != State.FAILED) DropdownMenuItem({ Text("Open") }, { menu = false; onOpen() })
+                if (item.isImage && item.state != State.FAILED) DropdownMenuItem({ Text("Copy image") }, { menu = false; onCopyImage() })
+                if (item.isFile && item.state != State.FAILED && !item.isImage) DropdownMenuItem({ Text("Open") }, { menu = false; onOpen() })
+                if (item.isFile && item.state != State.FAILED) DropdownMenuItem({ Text("Save as…") }, { menu = false; onSave() })
                 if (item.state != State.FAILED) DropdownMenuItem({ Text("Share") }, { menu = false; onShare() })
                 DropdownMenuItem({ Text("Delete") }, { menu = false; onDelete() })
             }

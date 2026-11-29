@@ -1,5 +1,6 @@
 package com.dovgro.scratchpad
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -18,11 +19,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.dovgro.scratchpad.data.Item
+import com.dovgro.scratchpad.data.Locator
 import com.dovgro.scratchpad.data.Repo
 import com.dovgro.scratchpad.data.SyncWorker
 import com.dovgro.scratchpad.ui.ChatScreen
 import com.dovgro.scratchpad.ui.ScratchPadTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private lateinit var repo: Repo
@@ -50,12 +54,35 @@ class MainActivity : ComponentActivity() {
                 }
                 ChatScreen(
                     repo,
-                    onAttach = { picker.launch(arrayOf("*/*")) },
+                    onDocument = { picker.launch(arrayOf("*/*")) },
+                    onLocation = { shareLocation() },
                     onOpen = { open(it) },
                     onShare = { share(it) },
                     onCopy = { copy(it) },
+                    onCopyImage = { copyImage(it) },
+                    onSave = { save(it) },
                 )
             }
+        }
+    }
+
+    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted.values.any { it }) sendLocation()
+        else Toast.makeText(this, "Location permission is needed to share your location", Toast.LENGTH_LONG).show()
+    }
+
+    /** Asks for location permission if needed, then sends the current position as a message. */
+    private fun shareLocation() {
+        if (Locator.hasPermission(this)) sendLocation()
+        else locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+
+    private fun sendLocation() {
+        Toast.makeText(this, "Getting your location…", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val loc = Locator.current(this@MainActivity)
+            if (loc == null) Toast.makeText(this@MainActivity, "Could not get your location. Is location turned on?", Toast.LENGTH_LONG).show()
+            else repo.addText(Locator.message(loc))
         }
     }
 
@@ -117,6 +144,43 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this@MainActivity, "Could not share: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    /** Puts the picture itself on the clipboard, so it can be pasted into other apps. */
+    private fun copyImage(item: Item) {
+        lifecycleScope.launch {
+            try {
+                val uri = repo.exportUri(item)
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(contentResolver, "Scratch Pad image", uri))
+                Toast.makeText(this@MainActivity, "Image copied", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "Could not copy the image: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private var pendingSave: Item? = null
+    private val saveAs = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { dest ->
+        val item = pendingSave.also { pendingSave = null }
+        if (dest == null || item == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            try {
+                val src = repo.ensureBlob(item)
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(dest)?.use { out -> src.inputStream().use { it.copyTo(out) } }
+                        ?: throw java.io.IOException("cannot write there")
+                }
+                Toast.makeText(this@MainActivity, "Saved", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "Could not save: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** "Save as…": lets the user pick where on the device to put a copy of the file. */
+    private fun save(item: Item) {
+        pendingSave = item
+        saveAs.launch(item.name ?: "file")
     }
 
     private fun copy(item: Item) {

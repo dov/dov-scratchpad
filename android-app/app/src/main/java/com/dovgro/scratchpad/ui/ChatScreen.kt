@@ -1,25 +1,51 @@
 package com.dovgro.scratchpad.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.dovgro.scratchpad.data.Item
 import com.dovgro.scratchpad.data.Repo
+import com.dovgro.scratchpad.data.matches
+import com.dovgro.scratchpad.data.queryWords
 import com.dovgro.scratchpad.data.State
 import com.dovgro.scratchpad.data.SyncStatus
 import java.text.DateFormat
@@ -42,13 +68,17 @@ private fun rows(items: List<Item>): List<Row> {
     return out
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     repo: Repo,
-    onAttach: () -> Unit,
+    onDocument: () -> Unit,
+    onLocation: () -> Unit,
     onOpen: (Item) -> Unit,
     onShare: (Item) -> Unit,
     onCopy: (Item) -> Unit,
+    onCopyImage: (Item) -> Unit,
+    onSave: (Item) -> Unit,
 ) {
     val items by repo.items.collectAsState()
     val status by repo.status.collectAsState()
@@ -56,19 +86,38 @@ fun ChatScreen(
     var showSettings by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<Item?>(null) }
     var viewerId by remember { mutableStateOf<String?>(null) }
-    val rows = remember(items) { rows(items) }
+    var showCamera by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) showCamera = true else Toast.makeText(context, "Camera permission is needed to take photos", Toast.LENGTH_LONG).show()
+    }
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val words = remember(query) { queryWords(query) }
+    val shown = remember(items, words) { items.filter { it.matches(words) } }
+    val rows = remember(shown) { rows(shown) }
+    BackHandler(enabled = searching) { searching = false; query = "" }
     val list = rememberLazyListState()
 
     // Jump to the newest message when it changes (own message, or one arriving from another device).
-    val lastId = items.lastOrNull()?.id
-    LaunchedEffect(lastId) { if (rows.isNotEmpty()) list.scrollToItem(rows.lastIndex) }
+    val lastId = shown.lastOrNull()?.id
+    LaunchedEffect(lastId, words) { if (rows.isNotEmpty()) list.scrollToItem(rows.lastIndex) }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
-        TopBar(status, onSettings = { showSettings = true }, onSync = { repo.syncAsync() })
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        TopBar(status, searching, query, onQuery = { query = it },
+            onSearch = { searching = true }, onCloseSearch = { searching = false; query = "" },
+            onSettings = { showSettings = true })
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { refreshing = true; scope.launch { repo.sync(); refreshing = false } },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
             if (rows.isEmpty()) {
-                Text("Nothing saved yet.", Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (words.isEmpty()) "Nothing saved yet." else "No matches.", Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(vertical = 8.dp)) {
                 items(rows, key = { if (it is Row.Msg) it.item.id else (it as Row.Day).label }) { row ->
@@ -80,18 +129,27 @@ fun ChatScreen(
                             }
                         }
                         is Row.Msg -> Bubble(repo, row.item, onOpen = { if (row.item.isImage) viewerId = row.item.id else onOpen(row.item) }, onShare = { onShare(row.item) },
-                            onCopy = { onCopy(row.item) }, onDelete = { confirmDelete = row.item })
+                            onCopy = { onCopy(row.item) }, onCopyImage = { onCopyImage(row.item) },
+                            onSave = { onSave(row.item) }, onDelete = { confirmDelete = row.item })
                     }
                 }
             }
         }
-        Composer(onSend = { repo.addText(it) }, onAttach = onAttach)
+        Composer(
+            onSend = { repo.addText(it) }, onDocument = onDocument, onLocation = onLocation,
+            onPhoto = {
+                focus.clearFocus()                      // hide the keyboard so it does not shift the camera screen
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) showCamera = true
+                else cameraPermission.launch(Manifest.permission.CAMERA)
+            },
+        )
     }
     viewerId?.let { id ->
-        val images = items.filter { it.isImage && it.state != State.FAILED }
+        val images = shown.filter { it.isImage && it.state != State.FAILED }
         if (images.none { it.id == id }) viewerId = null
         else ImageViewer(repo, images, id, onShare = onShare, onClose = { viewerId = null })
     }
+    if (showCamera) CameraFlow(repo, onClose = { showCamera = false })
     }
 
     confirmDelete?.let { item ->
@@ -106,38 +164,136 @@ fun ChatScreen(
     if (showSettings || token.isBlank()) SettingsDialog(repo, required = token.isBlank(), onDismiss = { showSettings = false })
 }
 
+/** A white line magnifier, drawn so it matches the monochrome ⚙ next to it (the 🔍 emoji is coloured). */
 @Composable
-private fun TopBar(status: SyncStatus, onSettings: () -> Unit, onSync: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().background(Accent).windowInsetsPadding(WindowInsets.statusBars)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("Scratch Pad", Modifier.weight(1f), color = Color.White, fontSize = 20.sp)
-        Text(
-            when (status) {
-                SyncStatus.IDLE -> ""
-                SyncStatus.SYNCING -> "syncing…"
-                SyncStatus.OK -> "synced"
-                SyncStatus.OFFLINE -> "offline"
-                SyncStatus.AUTH -> "sign-in needed"
-            },
-            color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
-        )
-        TextButton(onSync) { Text("↻", color = Color.White, fontSize = 20.sp) }
-        TextButton(onSettings) { Text("⚙", color = Color.White, fontSize = 20.sp) }
+private fun SearchIcon() {
+    Canvas(Modifier.size(22.dp)) {
+        val stroke = 2.dp.toPx()
+        val r = size.width * 0.32f
+        val c = Offset(size.width * 0.42f, size.height * 0.42f)
+        drawCircle(Color.White, r, c, style = Stroke(stroke))
+        val d = r * 0.72f
+        drawLine(Color.White, Offset(c.x + d, c.y + d), Offset(size.width * 0.9f, size.height * 0.9f), stroke, StrokeCap.Round)
     }
 }
 
 @Composable
-private fun Composer(onSend: (String) -> Unit, onAttach: () -> Unit) {
+private fun TopBar(
+    status: SyncStatus, searching: Boolean, query: String, onQuery: (String) -> Unit,
+    onSearch: () -> Unit, onCloseSearch: () -> Unit, onSettings: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().background(Accent).windowInsetsPadding(WindowInsets.statusBars)
+            .padding(horizontal = 16.dp, vertical = if (searching) 6.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (searching) {
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            TextField(
+                query, onQuery, Modifier.weight(1f).focusRequester(focus),
+                placeholder = { Text("Search", color = Color.White.copy(alpha = 0.7f)) },
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 16.sp, textDirection = TextDirection.Content),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { /* the list already follows the text */ }),
+                colors = TextFieldDefaults.colors(
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = Color.White,
+                    focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.White.copy(alpha = 0.6f), unfocusedIndicatorColor = Color.Transparent,
+                ),
+            )
+            TextButton(onCloseSearch) { Text("✕", color = Color.White, fontSize = 20.sp) }
+        } else {
+            Text("Scratch Pad", Modifier.weight(1f), color = Color.White, fontSize = 20.sp)
+            Text(
+                when (status) {
+                    SyncStatus.IDLE -> ""
+                    SyncStatus.SYNCING -> "syncing…"
+                    SyncStatus.OK -> "synced"
+                    SyncStatus.OFFLINE -> "offline"
+                    SyncStatus.AUTH -> "sign-in needed"
+                },
+                color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
+            )
+            Spacer(Modifier.width(12.dp))
+            TextButton(onSearch) { SearchIcon() }
+            TextButton(onSettings) { Text("⚙", color = Color.White, fontSize = 20.sp) }
+        }
+    }
+}
+
+private enum class AttachGlyph { DOCUMENT, CAMERA, LOCATION }
+
+/** A round coloured button with a white line glyph and a caption, like the attach sheets of Telegram and WhatsApp. */
+@Composable
+private fun AttachOption(label: String, color: Color, glyph: AttachGlyph, onClick: () -> Unit) {
+    Column(
+        Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(56.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(28.dp)) {
+                val k = size.width / 28f                       // the glyphs are drawn on a 28x28 grid
+                val st = Stroke(2.2f * k, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                fun o(x: Float, y: Float) = Offset(x * k, y * k)
+                when (glyph) {
+                    AttachGlyph.DOCUMENT -> {
+                        val page = Path().apply {
+                            moveTo(7f * k, 3f * k); lineTo(16f * k, 3f * k); lineTo(22f * k, 9f * k)
+                            lineTo(22f * k, 25f * k); lineTo(7f * k, 25f * k); close()
+                        }
+                        drawPath(page, Color.White, style = st)
+                        drawPath(Path().apply { moveTo(16f * k, 3f * k); lineTo(16f * k, 9f * k); lineTo(22f * k, 9f * k) }, Color.White, style = st)
+                        drawLine(Color.White, o(11f, 15f), o(18f, 15f), 2.2f * k, StrokeCap.Round)
+                        drawLine(Color.White, o(11f, 19.5f), o(18f, 19.5f), 2.2f * k, StrokeCap.Round)
+                    }
+                    AttachGlyph.CAMERA -> {
+                        val body = Path().apply {
+                            moveTo(10f * k, 7f * k); lineTo(11.6f * k, 4.5f * k); lineTo(16.4f * k, 4.5f * k); lineTo(18f * k, 7f * k)
+                            lineTo(23f * k, 7f * k); lineTo(25f * k, 9f * k); lineTo(25f * k, 22f * k); lineTo(23f * k, 24f * k)
+                            lineTo(5f * k, 24f * k); lineTo(3f * k, 22f * k); lineTo(3f * k, 9f * k); lineTo(5f * k, 7f * k); close()
+                        }
+                        drawPath(body, Color.White, style = st)
+                        drawCircle(Color.White, 4.6f * k, o(14f, 15f), style = st)
+                    }
+                    AttachGlyph.LOCATION -> {
+                        val pin = Path().apply {
+                            moveTo(14f * k, 25f * k)
+                            cubicTo(10f * k, 21f * k, 6f * k, 16f * k, 6f * k, 11f * k)
+                            arcTo(androidx.compose.ui.geometry.Rect(6f * k, 3f * k, 22f * k, 19f * k), 180f, 180f, false)
+                            cubicTo(22f * k, 16f * k, 18f * k, 21f * k, 14f * k, 25f * k)
+                            close()
+                        }
+                        drawPath(pin, Color.White, style = st)
+                        drawCircle(Color.White, 3.2f * k, o(14f, 11f), style = st)
+                    }
+                }
+            }
+        }
+        Text(label, Modifier.padding(top = 4.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
+private fun Composer(onSend: (String) -> Unit, onDocument: () -> Unit, onPhoto: () -> Unit, onLocation: () -> Unit) {
     var text by remember { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding()
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        TextButton(onAttach) { Text("📎", fontSize = 22.sp) }
+        Box {
+            TextButton({ menu = true }) { Text("📎", fontSize = 22.sp) }
+            DropdownMenu(menu, { menu = false }) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    AttachOption("Document", Color(0xFF5157AE), AttachGlyph.DOCUMENT) { menu = false; onDocument() }
+                    AttachOption("Camera", Color(0xFFD3396D), AttachGlyph.CAMERA) { menu = false; onPhoto() }
+                    AttachOption("Location", Color(0xFF1FA855), AttachGlyph.LOCATION) { menu = false; onLocation() }
+                }
+            }
+        }
         TextField(
             text, { text = it }, Modifier.weight(1f),
             placeholder = { Text("Write a note…") },
