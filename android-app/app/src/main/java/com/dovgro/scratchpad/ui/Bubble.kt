@@ -1,0 +1,170 @@
+package com.dovgro.scratchpad.ui
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.util.LruCache
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.dovgro.scratchpad.data.Item
+import com.dovgro.scratchpad.data.Repo
+import com.dovgro.scratchpad.data.State
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
+
+private val URL_RE = Regex("https?://[^\\s<>\"']+")
+
+/** One paragraph of text; its base direction comes from its first strong character. */
+@Composable
+fun Paragraph(line: String) {
+    val linkColor = MaterialTheme.colorScheme.primary
+    val styled = remember(line, linkColor) {
+        buildAnnotatedString {
+            var last = 0
+            for (m in URL_RE.findAll(line)) {
+                append(line.substring(last, m.range.first))
+                withLink(LinkAnnotation.Url(m.value, TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)))) {
+                    append(m.value)
+                }
+                last = m.range.last + 1
+            }
+            append(line.substring(last))
+        }
+    }
+    Text(
+        if (line.isEmpty()) AnnotatedString(" ") else styled,
+        style = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, textDirection = TextDirection.Content),
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+private val thumbs = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+}
+
+private suspend fun loadThumb(repo: Repo, item: Item): Bitmap? = withContext(Dispatchers.IO) {
+    thumbs.get(item.id)?.let { return@withContext it }
+    try {
+        val f = repo.ensureBlob(item)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, bounds)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 900) sample *= 2
+        var bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@withContext null
+        val rot = when (ExifInterface(f.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        if (rot != 0f) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot) }, true)
+        thumbs.put(item.id, bmp)
+        bmp
+    } catch (e: Exception) {
+        null
+    }
+}
+
+@Composable
+private fun Thumb(repo: Repo, item: Item, onClick: () -> Unit) {
+    var bmp by remember(item.id) { mutableStateOf(thumbs.get(item.id)) }
+    LaunchedEffect(item.id) { if (bmp == null) bmp = loadThumb(repo, item) }
+    val b = bmp
+    val shape = RoundedCornerShape(8.dp)
+    if (b == null) {
+        Box(Modifier.width(240.dp).height(140.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center) {
+            Text(item.name ?: "", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        }
+    } else {
+        Image(b.asImageBitmap(), item.name, Modifier.width(240.dp).heightIn(max = 360.dp).clip(shape).combinedClickable(onClick = onClick),
+            contentScale = ContentScale.Fit)
+    }
+}
+
+fun humanSize(n: Long): String {
+    if (n < 1024) return "$n B"
+    var v = n / 1024.0
+    for (u in listOf("KB", "MB", "GB")) {
+        if (v < 1024 || u == "GB") return if (v < 10) "%.1f %s".format(v, u) else "%.0f %s".format(v, u)
+        v /= 1024
+    }
+    return ""
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Bubble(
+    repo: Repo, item: Item,
+    onOpen: () -> Unit, onShare: () -> Unit, onCopy: () -> Unit, onDelete: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    val time = remember(item.createdAt) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(item.createdAt)) }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp)) {
+        Surface(
+            shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp,
+            modifier = Modifier.widthIn(max = 340.dp).alpha(if (item.state == State.PENDING_ADD) 0.6f else 1f)
+                .combinedClickable(onClick = {}, onLongClick = { menu = true }),
+        ) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).width(IntrinsicSize.Max)) {
+                if (item.isFile) {
+                    if (item.isImage) Thumb(repo, item, onOpen)
+                    else Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen).padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (item.mime?.startsWith("video/") == true) "🎞" else "📄", fontSize = 24.sp)
+                        Text(item.name ?: "file", color = MaterialTheme.colorScheme.primary,
+                            style = TextStyle(textDirection = TextDirection.Content))
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+                item.text?.split('\n')?.forEach { Paragraph(it) }
+                Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    val meta = buildString {
+                        append(time)
+                        if (item.isFile) append("  ·  ").append(humanSize(item.size))
+                        when (item.state) {
+                            State.PENDING_ADD -> append("  ·  sending…")
+                            State.FAILED -> append("  ·  failed")
+                        }
+                    }
+                    Text(meta, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = TextStyle(textDirection = TextDirection.Ltr))
+                }
+            }
+            DropdownMenu(menu, { menu = false }) {
+                if (!item.text.isNullOrEmpty()) DropdownMenuItem({ Text("Copy text") }, { menu = false; onCopy() })
+                if (item.isFile && item.state != State.FAILED) DropdownMenuItem({ Text("Open") }, { menu = false; onOpen() })
+                if (item.state != State.FAILED) DropdownMenuItem({ Text("Share") }, { menu = false; onShare() })
+                DropdownMenuItem({ Text("Delete") }, { menu = false; onDelete() })
+            }
+        }
+    }
+}

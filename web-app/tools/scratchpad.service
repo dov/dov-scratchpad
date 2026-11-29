@@ -1,0 +1,12 @@
+[Unit]
+Description=Scratch Pad server
+
+[Service]
+ExecStart=/usr/bin/python3 %h/scratchpad/server/server.py
+Environment=SP_DATA=%h/scratchpad-data
+Environment=SP_PORT=3150
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
