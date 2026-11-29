@@ -8,8 +8,37 @@ delete it and it disappears everywhere.
 * **Web app** (single static page) with paste and drag-and-drop
 * **Server**: one Python file, standard library only, SQLite + files on disk
 * Per-paragraph text direction (first strong character), so Hebrew/Arabic and English mix correctly
+* Search in both apps (case-, accent- and niqqud-insensitive; every word must match)
 * Works offline on the phone: messages and deletes queue up and sync when the network returns
 * One user, one access token, HTTPS only
+
+## Features
+
+| | Android | Web |
+|---|---|---|
+| Notes, links (clickable), files | yes | yes |
+| Add from other apps | *Share to Scratch Pad* (text, one or several files) | paste and drag-and-drop |
+| Photos | built-in camera (front or back), crop, Full / Medium / Low resolution | paste or attach |
+| Location | sends coordinates and a maps link | |
+| Search | search icon in the top bar | search box in the header |
+| Image actions | long press: copy image, save as, share, delete | *Image ▾* menu: copy, download, delete |
+| Image viewer | full screen: swipe between images, pinch / double-tap zoom | opens in a new tab |
+| Refresh | pull down at the top of the list (updates normally arrive live) | automatic |
+
+**Taking a photo (Android).** The paperclip opens a row of icons: document, camera, location.
+The camera screen has a switch button for the front and back cameras. After the shot you can pinch-zoom
+the picture to check it, then tap **Crop** to drag a crop rectangle and **Done** to apply it. Choose
+**Full** (the original; untouched if you did not crop), **Medium** (longest side 1600 px) or **Low**
+(800 px), each shown with its real size, and **Send**. Only the cropped part is decoded, so even a 50 MP
+photo is handled in bounded memory. The result is a plain JPEG with the rotation baked in.
+
+**Location (Android).** Sends a message like `📍 32.085300, 34.781800 (±12 m)` with an
+`https://maps.google.com/?q=…` link. It uses the system location service directly (no Google Play
+services) and works with approximate location only. To use another map, change `Locator.message`.
+
+**Search.** Matches message text, captions and file names. It ignores case, accents and Hebrew niqqud,
+and every word has to match, in any order. While a search is active, the Android image viewer pages
+through the matching images only.
 
 ## How it works
 
@@ -35,6 +64,9 @@ are pulled. While the app is open an SSE connection gives instant updates; a bac
 catches up about every 15 minutes. Images are downloaded when you scroll to them, other files when
 you tap them.
 
+**The web page** keeps its message cards between updates and only adds, replaces or removes the ones
+that changed, so images do not reload or flicker when something new arrives.
+
 ## Layout
 
 ```
@@ -45,8 +77,9 @@ web-app/
   tools/                  deploy.sh, systemd unit, one-time nginx/sudo setup
 android-app/
   app/src/main/java/com/dovgro/scratchpad/
-    data/                 API client, SQLite, sync (Repo), background worker
-    ui/                   Compose screens
+    data/                 API client, SQLite, sync (Repo), background worker, search,
+                          photo crop/resize (Photo, PhotoMath), location (Locator)
+    ui/                   Compose screens: chat, bubbles, image viewer, camera and crop
   tools/                  build.sh, create-env.sh (release signing)
 ```
 
@@ -86,7 +119,8 @@ The server only speaks plain HTTP on localhost, so put it behind HTTPS. The Andr
 ## Building the Android app
 
 Requirements: JDK 21+ (the scripts default to `/usr/lib/jvm/java-25-openjdk`, override with
-`BUILD_JAVA_HOME`), Android SDK platform 36. minSdk is 26.
+`BUILD_JAVA_HOME`), Android SDK platform 36. minSdk is 26. The camera uses CameraX; the app asks for
+the camera and location permissions only when you use those features.
 
 The server address is `Config.DEFAULT_SERVER` in `android-app/app/src/main/java/com/dovgro/scratchpad/Config.kt`;
 change it there, or in the app's settings (⚙). The access token is entered in the app on first start.
@@ -94,7 +128,7 @@ change it there, or in the app's settings (⚙). The access token is entered in 
 ```sh
 cd android-app
 tools/build.sh --debug          # debug APK, installed if a phone is connected
-./gradlew testDebugUnitTest     # protocol tests; they start the real server.py
+./gradlew testDebugUnitTest     # protocol tests (they start the real server.py), search, crop math
 ```
 
 The tests need `python3` and run the server from `web-app/server/server.py`, so keep both directories together.
@@ -110,8 +144,9 @@ tools/build.sh        # debug APK + signed release APK + signed bundle (.aab)
 
 ## Not included
 
-Editing messages, end-to-end encryption, several users, and notifications while the app is closed
-(Android stops idle background connections; this would need a foreground service or a push service).
+Editing messages, end-to-end encryption, several users, video recording, and notifications while the
+app is closed (Android stops idle background connections; this would need a foreground service or a
+push service).
 
 ## License
 
