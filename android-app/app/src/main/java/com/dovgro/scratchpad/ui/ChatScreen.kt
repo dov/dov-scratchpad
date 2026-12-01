@@ -24,6 +24,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -95,6 +102,10 @@ fun ChatScreen(
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) showVoice = true else Toast.makeText(context, "Microphone permission is needed to record", Toast.LENGTH_LONG).show()
     }
+    val quickMicPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) Toast.makeText(context, "Hold the microphone button to record", Toast.LENGTH_SHORT).show()
+        else Toast.makeText(context, "Microphone permission is needed to record", Toast.LENGTH_LONG).show()
+    }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) showCamera = true else Toast.makeText(context, "Camera permission is needed to take photos", Toast.LENGTH_LONG).show()
     }
@@ -143,6 +154,9 @@ fun ChatScreen(
         }
         Composer(
             onSend = { repo.addText(it) }, onDocument = onDocument, onLocation = onLocation,
+            hasMic = { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
+            requestMic = { quickMicPermission.launch(Manifest.permission.RECORD_AUDIO) },
+            onVoiceNote = { f -> scope.launch { withContext(Dispatchers.IO) { sendVoice(repo, f) } } },
             onVoice = {
                 focus.clearFocus()
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) showVoice = true
@@ -260,6 +274,17 @@ private fun TopBar(
 
 private enum class AttachGlyph { DOCUMENT, CAMERA, LOCATION, VOICE }
 
+/** The microphone line glyph on a 28x28 grid scaled by [k]. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMic(color: Color, k: Float) {
+    fun o(x: Float, y: Float) = Offset(x * k, y * k)
+    val st = Stroke(2.2f * k, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    drawRoundRect(color, o(10.5f, 3f), androidx.compose.ui.geometry.Size(7f * k, 13f * k),
+        androidx.compose.ui.geometry.CornerRadius(3.5f * k), style = st)
+    drawArc(color, 0f, 180f, false, o(6f, 8f), androidx.compose.ui.geometry.Size(16f * k, 12f * k), style = st)
+    drawLine(color, o(14f, 20f), o(14f, 25f), 2.2f * k, StrokeCap.Round)
+    drawLine(color, o(10f, 25f), o(18f, 25f), 2.2f * k, StrokeCap.Round)
+}
+
 /** A round coloured button with a white line glyph and a caption, like the attach sheets of Telegram and WhatsApp. */
 @Composable
 private fun AttachOption(label: String, color: Color, glyph: AttachGlyph, onClick: () -> Unit) {
@@ -293,11 +318,7 @@ private fun AttachOption(label: String, color: Color, glyph: AttachGlyph, onClic
                         drawCircle(Color.White, 4.6f * k, o(14f, 15f), style = st)
                     }
                     AttachGlyph.VOICE -> {
-                        drawRoundRect(Color.White, o(10.5f, 3f), androidx.compose.ui.geometry.Size(7f * k, 13f * k),
-                            androidx.compose.ui.geometry.CornerRadius(3.5f * k), style = st)
-                        drawArc(Color.White, 0f, 180f, false, o(6f, 8f), androidx.compose.ui.geometry.Size(16f * k, 12f * k), style = st)
-                        drawLine(Color.White, o(14f, 20f), o(14f, 25f), 2.2f * k, StrokeCap.Round)
-                        drawLine(Color.White, o(10f, 25f), o(18f, 25f), 2.2f * k, StrokeCap.Round)
+                        drawMic(Color.White, k)
                     }
                     AttachGlyph.LOCATION -> {
                         val pin = Path().apply {
@@ -318,8 +339,15 @@ private fun AttachOption(label: String, color: Color, glyph: AttachGlyph, onClic
 }
 
 @Composable
-private fun Composer(onSend: (String) -> Unit, onDocument: () -> Unit, onPhoto: () -> Unit, onLocation: () -> Unit, onVoice: () -> Unit) {
+private fun Composer(onSend: (String) -> Unit, onDocument: () -> Unit, onPhoto: () -> Unit, onLocation: () -> Unit, onVoice: () -> Unit,
+                     hasMic: () -> Boolean, requestMic: () -> Unit, onVoiceNote: (java.io.File) -> Unit) {
     var text by remember { mutableStateOf("") }
+    val ctx = LocalContext.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var recording by remember { mutableStateOf(false) }
+    var cancelling by remember { mutableStateOf(false) }
+    var secs by remember { mutableIntStateOf(0) }
+    LaunchedEffect(recording) { secs = 0; while (recording) { delay(250); secs++ } }
     var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding()
@@ -337,6 +365,14 @@ private fun Composer(onSend: (String) -> Unit, onDocument: () -> Unit, onPhoto: 
                 }
             }
         }
+        if (recording) Row(Modifier.weight(1f).height(52.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(12.dp).background(Color.Red, RoundedCornerShape(6.dp)))
+            Spacer(Modifier.width(10.dp))
+            val t = secs / 4
+            Text("%d:%02d".format(t / 60, t % 60), fontSize = 18.sp)
+            Spacer(Modifier.weight(1f))
+            Text(if (cancelling) "Release to cancel" else "‹ Slide to cancel", color = if (cancelling) Color.Red else MaterialTheme.colorScheme.onSurfaceVariant)
+        } else
         TextField(
             text, { text = it }, Modifier.weight(1f),
             placeholder = { Text("Write a note…") },
@@ -349,9 +385,40 @@ private fun Composer(onSend: (String) -> Unit, onDocument: () -> Unit, onPhoto: 
                 focusedContainerColor = MaterialTheme.colorScheme.background, unfocusedContainerColor = MaterialTheme.colorScheme.background,
             ),
         )
-        FilledIconButton({ if (text.isNotBlank()) { onSend(text); text = "" } }, Modifier.padding(start = 6.dp, bottom = 4.dp)) {
+        if (text.isNotBlank()) FilledIconButton({ onSend(text); text = "" }, Modifier.padding(start = 6.dp, bottom = 4.dp)) {
             Text("➤", color = Color.White)
-        }
+        } else Box(
+            Modifier.padding(start = 6.dp, bottom = 4.dp).size(40.dp)
+                .background(if (recording) Color.Red else MaterialTheme.colorScheme.primary, CircleShape)
+                .pointerInput(Unit) {
+                    val cancelDist = 100.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        if (!hasMic()) { requestMic(); waitForUpOrCancellation(); return@awaitEachGesture }
+                        val mic = Mic(ctx)
+                        if (!mic.start()) { waitForUpOrCancellation(); return@awaitEachGesture }
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        val t0 = System.currentTimeMillis()
+                        recording = true; cancelling = false
+                        var cancel = false
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val c = ev.changes.firstOrNull { it.id == down.id }
+                            if (c == null || !c.pressed) { if (c == null) cancel = true; break }
+                            cancelling = c.position.x - down.position.x < -cancelDist
+                            c.consume()
+                        }
+                        cancel = cancel || cancelling
+                        recording = false; cancelling = false
+                        val ok = mic.stop()
+                        if (cancel || !ok || System.currentTimeMillis() - t0 < 600) {
+                            mic.file.delete()
+                            if (!cancel) android.widget.Toast.makeText(ctx, "Hold to record, release to send", android.widget.Toast.LENGTH_SHORT).show()
+                        } else onVoiceNote(mic.file)
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) { Canvas(Modifier.size(22.dp)) { drawMic(Color.White, size.width / 28f) } }
     }
 }
 

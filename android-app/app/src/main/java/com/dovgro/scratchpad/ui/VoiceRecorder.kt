@@ -23,29 +23,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Records from the microphone (AAC in an .m4a file) as soon as it appears; Send saves it as an audio message. */
-@Composable
-fun VoiceRecorder(repo: Repo, onClose: () -> Unit) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val file = remember { File(ctx.cacheDir, "voice-${System.nanoTime()}.m4a") }
-    var rec by remember { mutableStateOf<MediaRecorder?>(null) }
-    var error by remember { mutableStateOf(false) }
-    var secs by remember { mutableIntStateOf(0) }
-    var paused by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
+/** An AAC (.m4a) microphone recording into the cache dir. */
+class Mic(private val ctx: android.content.Context) {
+    val file = File(ctx.cacheDir, "voice-${System.nanoTime()}.m4a")
+    private var rec: MediaRecorder? = null
 
-    fun stop(): Boolean {
-        val r = rec ?: return false
-        rec = null
-        return try { r.stop(); true } catch (e: Exception) { false } finally { r.release() }
-    }
-    DisposableEffect(Unit) {
-        try {
+    fun start(): Boolean {
+        var r: MediaRecorder? = null
+        return try {
             @Suppress("DEPRECATION")
-            val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else MediaRecorder()
+            r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else MediaRecorder()
             r.setAudioSource(MediaRecorder.AudioSource.MIC)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -54,25 +41,60 @@ fun VoiceRecorder(repo: Repo, onClose: () -> Unit) {
             r.setOutputFile(file.path)
             r.prepare(); r.start()
             rec = r
-        } catch (e: Exception) { error = true }
-        onDispose { stop(); file.delete() }
+            true
+        } catch (e: Exception) { r?.release(); false }
     }
-    LaunchedEffect(rec, paused) { while (rec != null && !paused) { delay(250); secs++ } }
-    fun cancel() { stop(); file.delete(); onClose() }
+    fun pause() { try { rec?.pause() } catch (e: Exception) { } }
+    fun resume() { try { rec?.resume() } catch (e: Exception) { } }
+    /** Stops recording; true if a usable file was written. */
+    fun stop(): Boolean {
+        val r = rec ?: return false
+        rec = null
+        return try { r.stop(); file.length() > 0 } catch (e: Exception) { false } finally { r.release() }
+    }
+    fun discard() { stop(); file.delete() }
+}
+
+/** Saves a recording as an audio message and removes the temp file. */
+suspend fun sendVoice(repo: Repo, file: File, name: String = "", note: String = "") {
+    var fileName = name.trim().replace('/', '_')
+    if (fileName.isEmpty()) fileName = "voice-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+    if (!fileName.endsWith(".m4a", ignoreCase = true)) fileName += ".m4a"
+    try { repo.addFile(file, fileName, "audio/mp4", note) } finally { file.delete() }
+}
+
+/** The recorder dialog: recording starts when Record is pressed; Send saves it as an audio message. */
+@Composable
+fun VoiceRecorder(repo: Repo, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val mic = remember { Mic(ctx) }
+    var recording by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(false) }
+    var secs by remember { mutableIntStateOf(0) }
+    var paused by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) { onDispose { mic.discard() } }
+    LaunchedEffect(recording, paused) { while (recording && !paused) { delay(250); secs++ } }
+    fun cancel() { mic.discard(); onClose() }
     BackHandler(onBack = ::cancel)
 
     AlertDialog(
         onDismissRequest = { if (!sending) cancel() },
-        title = { Text(if (error) "Cannot record" else if (paused) "Paused" else "Recording…") },
+        title = { Text(if (error) "Cannot record" else if (!recording) "Voice message" else if (paused) "Paused" else "Recording…") },
         text = {
             if (error) Text("The microphone is not available.")
             else Column { Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(12.dp).background(if (paused) androidx.compose.ui.graphics.Color.Gray else androidx.compose.ui.graphics.Color.Red, RoundedCornerShape(6.dp)))
+                Box(Modifier.size(12.dp).background(if (recording && !paused) androidx.compose.ui.graphics.Color.Red else androidx.compose.ui.graphics.Color.Gray, RoundedCornerShape(6.dp)))
                 Spacer(Modifier.width(10.dp))
                 val t = secs / 4
                 Text("%d:%02d".format(t / 60, t % 60), Modifier.weight(1f), fontSize = 28.sp)
-                TextButton(enabled = rec != null && !sending, onClick = {
-                    try { if (paused) rec?.resume() else rec?.pause(); paused = !paused } catch (e: Exception) { }
+                if (!recording) Button(onClick = { if (mic.start()) recording = true else error = true }) { Text("Record") }
+                else TextButton(enabled = !sending, onClick = {
+                    if (paused) mic.resume() else mic.pause(); paused = !paused
                 }) { Text(if (paused) "Resume" else "Pause") }
             }
                 Spacer(Modifier.height(8.dp))
@@ -80,17 +102,12 @@ fun VoiceRecorder(repo: Repo, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            if (!error) TextButton(enabled = rec != null && !sending, onClick = {
+            if (!error) TextButton(enabled = recording && !sending, onClick = {
                 sending = true
-                val ok = stop()
+                val ok = mic.stop()
                 scope.launch {
-                    if (ok && file.length() > 0) {
-                        var fileName = name.trim().replace('/', '_')
-                        if (fileName.isEmpty()) fileName = "voice-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-                        if (!fileName.endsWith(".m4a", ignoreCase = true)) fileName += ".m4a"
-                        withContext(Dispatchers.IO) { repo.addFile(file, fileName, "audio/mp4", note) }
-                    }
-                    file.delete(); onClose()
+                    if (ok) withContext(Dispatchers.IO) { sendVoice(repo, mic.file, name, note) } else mic.file.delete()
+                    onClose()
                 }
             }) { Text("Send") }
         },
