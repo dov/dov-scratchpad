@@ -117,6 +117,27 @@ class Repo private constructor(context: Context) {
             }
         }
 
+    /**
+     * Edits a message: its text, or for a file its name and note. The edit is stamped with the time it was made
+     * (shown as "edited at ..."), and sent to the server on the next sync.
+     */
+    fun edit(item: Item, newText: String?, newName: String? = null) {
+        val cur = db.get(item.id) ?: return
+        if (cur.state != State.SYNCED && cur.state != State.PENDING_EDIT) return
+        val text = newText?.trim()?.ifEmpty { null }
+        var name = cur.name
+        if (cur.isFile) {
+            val oldName = cur.name ?: "file"
+            var n = (newName ?: oldName).trim().replace('/', '_').ifEmpty { oldName }
+            val ext = oldName.substringAfterLast('.', "")
+            if (ext.isNotEmpty() && !n.contains('.')) n += ".$ext"     // keep the extension so Open / Save as still work
+            name = n
+        } else if (text == null) return                                  // a text message cannot be emptied
+        if (text == cur.text && name == cur.name) return
+        db.setEdit(cur.id, text, name, System.currentTimeMillis())
+        reload(); syncAsync()
+    }
+
     /** Hides the item at once; the server delete happens in the next sync. */
     fun delete(item: Item) {
         val cur = db.get(item.id) ?: return
@@ -156,7 +177,16 @@ class Repo private constructor(context: Context) {
     }
 
     private fun push(api: Api) {
-        for (it in db.withState(State.PENDING_ADD, State.PENDING_DELETE)) {
+        for (it in db.withState(State.PENDING_ADD, State.PENDING_EDIT, State.PENDING_DELETE).sortedBy { it.state == State.PENDING_DELETE }) {
+            if (it.state == State.PENDING_EDIT) {
+                try { api.putItem(it); db.setState(it.id, State.SYNCED) }
+                catch (e: ApiException) {
+                    if (e.code == 404 && e.message.orEmpty().contains("no such item")) db.delete(it.id)   // deleted elsewhere meanwhile (an old server without edit support also says 404: keep the edit queued)
+                    else if (e.code == 400) db.setState(it.id, State.SYNCED)
+                    else throw e
+                }
+                continue
+            }
             if (it.state == State.PENDING_DELETE) {
                 try { api.deleteItem(it.id) } catch (e: ApiException) { if (e.code != 404) throw e }
                 db.delete(it.id)

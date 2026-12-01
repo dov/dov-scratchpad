@@ -14,6 +14,7 @@ object State {
     const val PENDING_ADD = 1
     const val PENDING_DELETE = 2
     const val FAILED = 3
+    const val PENDING_EDIT = 4   // synced, with a local edit not yet sent
 }
 
 /** One message: either text, or a file (optionally with a caption in [text]). */
@@ -30,9 +31,13 @@ data class Item(
     val deleted: Boolean = false,
     val state: Int = State.SYNCED,
     val localPath: String? = null,
+    val editedAt: Long? = null,
 ) {
     val isFile get() = kind == "file"
     val isImage get() = isFile && mime?.startsWith("image/") == true && mime != "image/svg+xml"
+    val isVideo get() = isFile && mime?.startsWith("video/") == true
+    val isAudio get() = isFile && mime?.startsWith("audio/") == true
+    val isMedia get() = isVideo || isAudio
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("kind", kind); put("created_at", createdAt)
@@ -49,6 +54,7 @@ data class Item(
                 size = if (o.isNull("size")) 0 else o.getLong("size"),
                 sha256 = str("sha256"), createdAt = o.getLong("created_at"),
                 deleted = o.optBoolean("deleted"),
+                editedAt = if (o.isNull("edited_at")) null else o.getLong("edited_at"),
             )
         }
     }
@@ -100,6 +106,19 @@ class Api(baseUrl: String, private val token: String) {
         c.outputStream.use { it.write(item.toJson().toString().toByteArray()) }
         check(c)
         return Item.fromJson(JSONObject(json(c)))
+    }
+
+    /** Sends an edit (new text and, for files, new name). An empty text clears a file's note. */
+    fun putItem(item: Item) {
+        val c = open("items/${item.id}", "PUT")
+        c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json")
+        val body = JSONObject().put("text", item.text ?: "").put("edited_at", item.editedAt ?: System.currentTimeMillis())
+        if (item.isFile) body.put("name", item.name)
+        c.outputStream.use { it.write(body.toString().toByteArray()) }
+        check(c)
+        c.inputStream.use { it.readBytes() }
+        c.disconnect()
     }
 
     fun deleteItem(id: String) {

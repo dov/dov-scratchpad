@@ -17,6 +17,7 @@ API (all under /api, auth: "Authorization: Bearer <token>" or the sp_token cooki
   POST   /api/logout           clears the cookie
   GET    /api/changes?since=N  -> {"items": [...], "seq": M, "more": bool}
   POST   /api/items            add an item (idempotent on its id)
+  PUT    /api/items/<id>       edit text and/or name ({"text", "name", "edited_at"}); stamps edited_at
   DELETE /api/items/<id>       delete an item (leaves a tombstone)
   PUT    /api/blobs/<sha256>   upload file contents, verified against the hash
   POST   /api/blobs            upload file contents, returns {"sha256": ...}
@@ -37,6 +38,9 @@ import urllib.parse
 import uuid
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+_fails = []  # monotonic times of recent failed logins
+_fail_lock = threading.Lock()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.abspath(os.path.join(HERE, "..", "static"))
@@ -69,6 +73,9 @@ class Store:
             sha256 TEXT,
             created_at INTEGER NOT NULL,
             deleted INTEGER NOT NULL DEFAULT 0)""")
+        cols = [r["name"] for r in self.db.execute("PRAGMA table_info(items)")]
+        if "edited_at" not in cols:  # databases created before items could be edited
+            self.db.execute("ALTER TABLE items ADD COLUMN edited_at INTEGER")
         self.lock = threading.Lock()
         self.cond = threading.Condition()
         self.listeners = []  # callables(seq), e.g. an MQTT doorbell
@@ -128,6 +135,26 @@ class Store:
             r = self.db.execute("SELECT * FROM items WHERE id=?", (it["id"],)).fetchone()
         self._announce(seq)
         return self._row(r), True
+
+    def edit(self, item_id, changes, edited_at):
+        """Changes an item's text and/or name and stamps it. Returns the item, None if unknown or deleted.
+        An edit older than the one already applied is ignored (last edit wins, even when it arrives late)."""
+        with self.lock:
+            r = self.db.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+            if not r or r["deleted"]:
+                return None
+            if r["edited_at"] is not None and r["edited_at"] > edited_at:
+                return self._row(r)
+            seq = self._next_seq()
+            sets, args = ["seq=?", "edited_at=?"], [seq, edited_at]
+            for k in ("text", "name"):
+                if k in changes:
+                    sets.append(k + "=?")
+                    args.append(changes[k])
+            self.db.execute("UPDATE items SET " + ",".join(sets) + " WHERE id=?", args + [item_id])
+            r = self.db.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+        self._announce(seq)
+        return self._row(r)
 
     def delete(self, item_id):
         """Turns an item into a tombstone; returns False if unknown."""
@@ -224,6 +251,33 @@ def validate_item(d):
     return it
 
 
+def validate_edit(d, kind):
+    """Returns ({"text": ..., "name": ...} subset, edited_at) or raises ValueError. An empty caption clears it."""
+    if not isinstance(d, dict):
+        raise ValueError("body must be an object")
+    edited = d.get("edited_at", int(time.time() * 1000))
+    if not isinstance(edited, int) or edited < 0:
+        raise ValueError("bad edited_at")
+    ch = {}
+    if "text" in d:
+        t = d["text"]
+        if t is None:
+            t = ""
+        if not isinstance(t, str) or len(t) > MAX_TEXT:
+            raise ValueError("bad text")
+        if kind == "text" and not t.strip():
+            raise ValueError("text cannot be empty")
+        ch["text"] = t or None
+    if "name" in d:
+        if kind != "file":
+            raise ValueError("only files have a name")
+        n = d["name"]
+        if not isinstance(n, str) or not os.path.basename(n):
+            raise ValueError("bad name")
+        ch["name"] = os.path.basename(n)[:255]
+    return ch, edited
+
+
 def make_handler(store, token):
     token_b = token.encode()
 
@@ -314,6 +368,13 @@ def make_handler(store, token):
             self._body_read = False
             p = urllib.parse.urlsplit(self.path).path
             if p == "/api/login":
+                now = time.monotonic()
+                with _fail_lock:
+                    while _fails and now - _fails[0] > 60:
+                        _fails.pop(0)
+                    if len(_fails) >= 10:  # global throttle: nginx hides the client IP
+                        self._drain()
+                        return self.err(429, "too many failed logins, try again in a minute")
                 try:
                     d = self.read_json()
                     ok = isinstance(d, dict) and isinstance(d.get("token"), str) and \
@@ -321,6 +382,8 @@ def make_handler(store, token):
                 except (ValueError, json.JSONDecodeError):
                     ok = False
                 if not ok:
+                    with _fail_lock:
+                        _fails.append(time.monotonic())
                     time.sleep(1)  # slow down guessing
                     return self.err(401, "bad token")
                 cookie = ("sp_token=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000%s"
@@ -354,6 +417,21 @@ def make_handler(store, token):
             m = re.match(r"^/api/blobs/([0-9a-f]{64})$", p)
             if m:
                 return self.put_blob(m.group(1))
+            m = re.match(r"^/api/items/([0-9a-fA-F-]{8,64})$", p)
+            if m:
+                iid = m.group(1).lower()
+                cur = store.db.execute("SELECT kind, deleted FROM items WHERE id=?", (iid,)).fetchone()
+                try:
+                    body = self.read_json()
+                    if not cur or cur["deleted"]:
+                        return self.err(404, "no such item")
+                    ch, edited = validate_edit(body, cur["kind"])
+                except (ValueError, json.JSONDecodeError) as e:
+                    return self.err(400, str(e))
+                item = store.edit(iid, ch, edited)
+                if item is None:
+                    return self.err(404, "no such item")
+                return self.send_json(item)
             self.err(404, "not found")
 
         def do_DELETE(self):

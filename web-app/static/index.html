@@ -29,6 +29,14 @@
   .msg .text .para { white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; min-height: 1.4em; }
   .msg .file a, .msg .file span { unicode-bidi: plaintext; }
   .msg .text a { color: var(--accent); }
+  .msg .text .head { margin: 4px 0 2px; line-height: 1.25; text-align: start; unicode-bidi: plaintext; }
+  .msg .text h1 { font-size: 1.5em; } .msg .text h2 { font-size: 1.3em; } .msg .text h3 { font-size: 1.15em; }
+  .msg .text h4, .msg .text h5, .msg .text h6 { font-size: 1em; }
+  .msg .text ul, .msg .text ol { margin: 2px 0; padding-inline-start: 1.5em; text-align: start; }
+  .msg .text li { unicode-bidi: plaintext; text-align: start; }
+  .msg .text code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .92em; background: var(--bg); border-radius: 4px; padding: 0 4px; unicode-bidi: isolate; direction: ltr; }
+  .msg .text pre code { background: none; padding: 0; }
+  .msg .text pre { margin: 4px 0; padding: 8px 10px; background: var(--bg); border-radius: 8px; overflow-x: auto; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .92em; direction: ltr; text-align: left; white-space: pre; }
   .msg img, .msg video { max-width: 100%; max-height: 360px; border-radius: 8px; display: block; margin-bottom: 4px; }
   .msg audio { width: 100%; }
   .msg .file { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
@@ -36,6 +44,13 @@
   .msg .meta { font-size: 12px; color: var(--muted); margin-top: 4px; display: flex; gap: 10px; align-items: center; }
   .msg .meta button { background: none; border: none; color: var(--muted); cursor: pointer; padding: 0; font-size: 12px; }
   .msg .meta button:hover { color: var(--danger); }
+  .msg .meta button.edit:hover { color: var(--fg); }
+  .msg .edited { font-size: 12px; font-style: italic; color: var(--muted); }
+  .msg .editor { display: flex; flex-direction: column; gap: 6px; min-width: min(420px, 70vw); }
+  .msg .editor input, .msg .editor textarea { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); unicode-bidi: plaintext; text-align: start; }
+  .msg .editor .row { display: flex; gap: 8px; justify-content: flex-end; }
+  .msg .editor button { font: inherit; font-size: 13px; padding: 3px 12px; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--fg); cursor: pointer; }
+  .msg .editor button.save { background: var(--accent); border-color: var(--accent); color: #fff; }
   .msg.pending { opacity: .6; }
   .imgbar { position: relative; display: flex; justify-content: flex-end; margin-bottom: 4px; }
   .imgbar > button { background: none; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); font: inherit; font-size: 12px; padding: 1px 10px; cursor: pointer; }
@@ -56,6 +71,18 @@
   #login .err { color: var(--danger); min-height: 1.4em; }
   #drop { display: none; position: fixed; inset: 0; background: #2b527899; color: #fff; font-size: 28px; align-items: center; justify-content: center; pointer-events: none; }
   body.dragging #drop { display: flex; }
+  .msg a img { cursor: zoom-in; }
+  #viewer { position: fixed; inset: 0; z-index: 50; background: #000e; display: flex; flex-direction: column; color: #fff; }
+  #viewer .vbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #0009; }
+  #viewer .vcount { font-size: 13px; opacity: .8; white-space: nowrap; }
+  #viewer .vname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; text-align: start; }
+  #viewer .vbar button { background: none; border: 1px solid #fff6; color: #fff; border-radius: 6px; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+  #viewer .vbar button:hover { background: #fff2; }
+  #viewer .vbar button.danger:hover { background: var(--danger); border-color: var(--danger); }
+  #viewer .stage { flex: 1; position: relative; overflow: hidden; touch-action: none; user-select: none; }
+  #viewer .stage img { position: absolute; left: 50%; top: 50%; max-width: 100%; max-height: 100%; transform: translate(-50%, -50%); -webkit-user-drag: none; }
+  #viewer .nav { position: absolute; top: 50%; margin-top: -24px; width: 48px; height: 48px; border-radius: 50%; border: none; background: #0007; color: #fff; font-size: 30px; line-height: 1; cursor: pointer; }
+  #viewer .nav:hover { background: #000b; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -80,6 +107,21 @@
   <textarea id="input" dir="auto" rows="1" placeholder="Write a note, paste or drop a file…"></textarea>
   <button type="submit" title="Send">➤</button>
 </form>
+<div id="viewer" hidden role="dialog" aria-label="Image viewer">
+  <div class="vbar">
+    <span class="vcount" id="vcount"></span>
+    <span class="vname" id="vname" dir="auto"></span>
+    <button type="button" id="vcopy">Copy</button>
+    <button type="button" id="vdl">Download</button>
+    <button type="button" id="vdel" class="danger">Delete</button>
+    <button type="button" id="vclose" aria-label="Close">✕</button>
+  </div>
+  <div class="stage" id="vstage">
+    <img id="vimg" alt="" draggable="false">
+    <button type="button" class="nav" id="vprev" style="left: 12px" aria-label="Previous image">‹</button>
+    <button type="button" class="nav" id="vnext" style="right: 12px" aria-label="Next image">›</button>
+  </div>
+</div>
 <div id="drop">Drop files to save</div>
 
 <script>
@@ -216,6 +258,43 @@ async function sendFile(file) {
   if (!r.ok) return fail(it.id, 'send failed');
   items.set(it.id, await r.json()); render(); sync();
 }
+const editing = new Set();         // ids of the messages being edited
+const pad = n => String(n).padStart(2, '0');
+function stamp(ms) {
+  const d = new Date(ms);
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+async function saveEdit(it, text, name) {
+  text = text.trim();
+  const body = { text, edited_at: Date.now() };
+  if (it.kind === 'file') {
+    let n = (name || '').trim().replace(/[\\/]/g, '_') || it.name;
+    const ext = (it.name || '').includes('.') ? it.name.slice(it.name.lastIndexOf('.')) : '';
+    if (ext && !n.includes('.')) n += ext;                    // keep the extension
+    body.name = n;
+  } else if (!text) return setStatus('a message cannot be empty');
+  if (text === (it.text || '') && (it.kind !== 'file' || body.name === it.name)) { editing.delete(it.id); return render(); }
+  const r = await api('items/' + it.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (r.status === 404) { items.delete(it.id); editing.delete(it.id); return render(); }
+  if (!r.ok) return setStatus('could not save the edit');
+  items.set(it.id, await r.json()); editing.delete(it.id); render(); sync();
+}
+function editor(it) {
+  const name = it.kind === 'file' ? el('input', { value: it.name || '', dir: 'auto', placeholder: 'Name' }) : null;
+  const ta = el('textarea', { value: it.text || '', dir: 'auto', rows: Math.min(10, Math.max(2, (it.text || '').split('\n').length)),
+    placeholder: it.kind === 'file' ? 'Note (searchable)' : '' });
+  const done = () => { editing.delete(it.id); render(); };
+  const save = () => saveEdit(it, ta.value, name && name.value);
+  const onkey = e => {
+    if (e.key === 'Escape') { e.stopPropagation(); done(); }
+    else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+  };
+  ta.onkeydown = onkey; if (name) name.onkeydown = onkey;
+  setTimeout(() => ta.focus(), 0);
+  return el('div', { className: 'editor' }, ...(name ? [name] : []), ta,
+    el('div', { className: 'row' }, el('button', { type: 'button', textContent: 'Cancel', onclick: done }),
+      el('button', { type: 'button', className: 'save', textContent: 'Save', onclick: save })));
+}
 async function deleteItem(id) {
   if (!confirm('Delete this message?')) return;
   const it = items.get(id);
@@ -262,17 +341,147 @@ function el(tag, props = {}, ...kids) {
   for (const k of kids) e.append(k);
   return e;
 }
-function linkify(text) {
-  const frag = document.createDocumentFragment();
-  const re = /https?:\/\/[^\s<>"']+/g;
-  let last = 0, m;
-  while ((m = re.exec(text))) {
-    frag.append(text.slice(last, m.index));
-    frag.append(el('a', { href: m[0], target: '_blank', rel: 'noopener noreferrer', textContent: m[0] }));
-    last = m.index + m[0].length;
+// ---------------------------------------------------------------- markdown (same rules as data/Markdown.kt)
+// `# headers`, **bold**, *italic* / _italic_, ~~strike~~, ++underline++, "- " / "* " / "+ " and "1. " lists,
+// `code` and fenced ``` blocks (also on one line). A backslash escapes a marker. Each line is its own paragraph.
+const MD_ESCAPABLE = '\\`*_~+#-.>';
+function mdParse(src) {
+  const lines = src.replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i], t = line.trim();
+    if (t.startsWith('```')) {
+      if (t.length >= 6 && t.endsWith('```')) { out.push({ t: 'pre', text: t.slice(3, -3).trim() }); i++; continue; }
+      const body = [];
+      i++;                                                    // the opening line may name a language: ignored
+      while (i < lines.length && lines[i].trim() !== '```') body.push(lines[i++]);
+      i++;
+      out.push({ t: 'pre', text: body.join('\n') });
+      continue;
+    }
+    const lead = line.trimStart();
+    let m;
+    if ((m = /^(#{1,6})\s+(.*)$/.exec(lead))) out.push({ t: 'h', level: m[1].length, runs: mdInline(m[2]) });
+    else if ((m = /^[-*+]\s+(.*)$/.exec(lead))) out.push({ t: 'ul', runs: mdInline(m[1]) });
+    else if ((m = /^(\d{1,9})[.)]\s+(.*)$/.exec(lead))) out.push({ t: 'ol', number: Number(m[1]), runs: mdInline(m[2]) });
+    else if (!t) out.push({ t: 'p', runs: [] });
+    else out.push({ t: 'p', runs: mdInline(line) });
+    i++;
   }
-  frag.append(text.slice(last));
-  return frag;
+  return out;
+}
+function mdInline(s) { const out = []; mdInto(s, {}, out); return out; }
+function mdInto(s, st, out) {
+  let plain = '';
+  const run = (text, extra) => out.push({ text, ...st, ...extra });
+  const flush = () => {
+    if (!plain) return;
+    const re = /https?:\/\/[^\s<>"']+/g;
+    let last = 0, m;
+    while ((m = re.exec(plain))) {
+      if (m.index > last) run(plain.slice(last, m.index));
+      run(m[0], { url: m[0] }); last = m.index + m[0].length;
+    }
+    if (last < plain.length) run(plain.slice(last));
+    plain = '';
+  };
+  let i = 0;
+  outer: while (i < s.length) {
+    const c = s[i];
+    if (c === '\\' && i + 1 < s.length && MD_ESCAPABLE.includes(s[i + 1])) { plain += s[i + 1]; i += 2; continue; }
+    if (c === '`') {
+      const j = s.indexOf('`', i + 1);
+      if (j > i + 1) { flush(); run(s.slice(i + 1, j), { code: true }); i = j + 1; continue; }
+    }
+    for (const d of ['**', '~~', '++', '*', '_']) {
+      if (!s.startsWith(d, i)) continue;
+      const j = mdClose(s, d, i);
+      if (j < 0) continue;
+      flush();
+      mdInto(s.slice(i + d.length, j), { ...st, [{ '**': 'bold', '~~': 'strike', '++': 'underline' }[d] || 'italic']: true }, out);
+      i = j + d.length; continue outer;
+    }
+    plain += c; i++;
+  }
+  flush();
+}
+// Index of the marker closing the one opened at i, or -1. Markers need non-space text just inside them.
+function mdClose(s, d, i) {
+  const start = i + d.length;
+  if (start >= s.length || /\s/.test(s[start])) return -1;
+  if (d === '_' && i > 0 && /[\p{L}\p{N}]/u.test(s[i - 1])) return -1;     // snake_case stays as it is
+  let k = start + 1;
+  while (k <= s.length - d.length) {
+    k = s.indexOf(d, k);
+    if (k < 0) return -1;
+    if (s[k - 1] === '\\') { k++; continue; }
+    if (d === '*' && s[k + 1] === '*') { k += 2; continue; }               // part of a bold marker
+    const after = k + d.length;
+    if (!/\s/.test(s[k - 1]) && k > start && (d !== '_' || after >= s.length || !/[\p{L}\p{N}]/u.test(s[after]))) return k;
+    k++;
+  }
+  return -1;
+}
+function mdHasFormatting(blocks) {
+  return blocks.some(b => b.t !== 'p' || b.runs.some(r => r.bold || r.italic || r.strike || r.underline || r.code || r.url));
+}
+// DOM for one run: nested elements, built with textContent only (no HTML injection).
+function mdRunNode(r) {
+  let n = document.createTextNode(r.text);
+  const wrap = tag => { const e = document.createElement(tag); e.append(n); n = e; };
+  if (r.code) wrap('code');
+  if (r.bold) wrap('strong');
+  if (r.italic) wrap('em');
+  if (r.strike) wrap('del');
+  if (r.underline) wrap('u');
+  if (r.url) { wrap('a'); n.href = r.url; n.target = '_blank'; n.rel = 'noopener noreferrer'; }
+  return n;
+}
+function mdRender(src) {
+  const root = el('div', { className: 'text' });
+  const blocks = mdParse(src);
+  let list = null, n = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (b.t !== 'ul' && b.t !== 'ol') list = null;
+    if (b.t === 'ul' || b.t === 'ol') {
+      if (!list || list.tagName.toLowerCase() !== b.t) {
+        list = el(b.t, { dir: 'auto' }); if (b.t === 'ol') list.start = b.number;
+        root.append(list);
+      }
+      const li = el('li', { dir: 'auto' });
+      for (const r of b.runs) li.append(mdRunNode(r));
+      list.append(li);
+    } else if (b.t === 'pre') {
+      root.append(el('pre', { textContent: b.text }));
+    } else {
+      const e = el(b.t === 'h' ? 'h' + b.level : 'div', { className: b.t === 'h' ? 'head' : 'para', dir: 'auto' });
+      for (const r of b.runs) e.append(mdRunNode(r));
+      root.append(e);
+    }
+  }
+  return root;
+}
+function mdHtml(src) {
+  const root = mdRender(src);
+  for (const e of root.querySelectorAll('div.para')) { const p = document.createElement('p'); p.innerHTML = e.innerHTML; if (p.innerHTML) e.replaceWith(p); else e.remove(); }
+  for (const e of root.querySelectorAll('[dir]')) e.removeAttribute('dir');
+  for (const e of root.querySelectorAll('a')) { e.removeAttribute('target'); e.removeAttribute('rel'); }
+  for (const e of root.querySelectorAll('.head')) e.removeAttribute('class');
+  const pre = root.querySelectorAll('pre'); for (const e of pre) e.innerHTML = '<code>' + e.innerHTML + '</code>';
+  return root.innerHTML;
+}
+// Rich targets (mail, documents) get the formatted text; plain-text targets get the Markdown as written.
+async function copyText(text) {
+  try {
+    if (mdHasFormatting(mdParse(text)) && navigator.clipboard && window.ClipboardItem) {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/html': new Blob([mdHtml(text)], { type: 'text/html' }),
+        'text/plain': new Blob([text], { type: 'text/plain' }),
+      })]);
+    } else await navigator.clipboard.writeText(text);
+    setStatus('copied');
+  } catch (e) { setStatus('could not copy'); }
 }
 function human(n) {
   if (n < 1024) return n + ' B';
@@ -330,14 +539,17 @@ function imageMenu(it, url) {
 }
 
 function renderItem(it) {
-  const isImage = it.kind === 'file' && !it.pending && (it.mime || '').startsWith('image/') && it.mime !== 'image/svg+xml';
+  const isImage = isImageItem(it);
   const box = el('div', { className: 'msg' + (it.pending ? ' pending' : '') });
   if (it.kind === 'file') {
     const url = it.pending ? null : 'api/blobs/' + it.sha256;
     const t = it.mime || '';
     if (url && t.startsWith('image/') && t !== 'image/svg+xml') {
       box.append(imageMenu(it, url));
-      box.append(el('a', { href: url, target: '_blank' }, el('img', { src: url, loading: 'lazy', alt: it.name })));
+      box.append(el('a', { href: url, target: '_blank', onclick: e => {
+        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;   // let "open in new tab" still work
+        e.preventDefault(); openViewer(it.id);
+      } }, el('img', { src: url, loading: 'lazy', alt: it.name })));
     }
     else if (url && t.startsWith('video/')) box.append(el('video', { src: url, controls: true, preload: 'metadata' }));
     else if (url && t.startsWith('audio/')) box.append(el('audio', { src: url, controls: true }));
@@ -346,18 +558,19 @@ function renderItem(it) {
       box.append(el('div', { className: 'file' }, '📄 ', a));
     }
   }
-  if (it.text) {
-    // Each paragraph (line) gets its own base direction from its first strong character.
-    const text = el('div', { className: 'text' });
-    for (const line of it.text.split('\n')) text.append(el('div', { className: 'para', dir: 'auto' }, linkify(line)));
-    box.append(text);
+  if (editing.has(it.id)) box.append(editor(it));
+  else if (it.text) {
+    // Each line, header and list item gets its own base direction from its first strong character.
+    box.append(mdRender(it.text));
   }
+  if (it.edited_at && !editing.has(it.id)) box.append(el('div', { className: 'edited', textContent: 'edited at ' + stamp(it.edited_at) }));
   const meta = el('div', { className: 'meta' });
   meta.append(new Date(it.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
   if (it.kind === 'file') meta.append(human(it.size));
   if (it.pending) meta.append('sending…');
   else {
-    if (it.kind === 'text') meta.append(el('button', { textContent: 'copy', onclick: () => navigator.clipboard?.writeText(it.text) }));
+    if (it.text) meta.append(el('button', { textContent: 'copy', onclick: () => copyText(it.text) }));
+    if (!editing.has(it.id)) meta.append(el('button', { className: 'edit', textContent: 'edit', onclick: () => { editing.add(it.id); render(); } }));
     if (!isImage) meta.append(el('button', { textContent: 'delete', onclick: () => deleteItem(it.id) }));   // images have it in their menu
   }
   box.append(meta);
@@ -366,18 +579,25 @@ function renderItem(it) {
 // Cards are kept between renders and only created, replaced or removed when something changed,
 // so images do not reload and nothing flickers when a new message arrives.
 const nodes = new Map();           // key -> { sig, el }
+function isImageItem(it) {
+  return it.kind === 'file' && !it.pending && (it.mime || '').startsWith('image/') && it.mime !== 'image/svg+xml';
+}
+function visibleItems() {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  return [...items.values()].filter(it => matches(it, words)).sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1));
+}
 function render() {
   const list = $('list');
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
   const words = fold(query).split(/\s+/).filter(Boolean);
-  const sorted = [...items.values()].filter(it => matches(it, words)).sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1));
+  const sorted = visibleItems();
   const want = [];                 // the children the list should have, in order
   if (!sorted.length) want.push({ key: 'empty', sig: '', make: () => el('div', { className: 'empty', textContent: words.length ? 'No matches.' : 'Nothing saved yet.' }) });
   let day = '';
   for (const it of sorted) {
     const d = new Date(it.created_at).toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
     if (d !== day) { want.push({ key: 'day:' + d, sig: '', make: () => el('div', { className: 'day', textContent: d }) }); day = d; }
-    want.push({ key: 'm:' + it.id, sig: it.pending ? 'pending' : 'saved', make: () => renderItem(it) });
+    want.push({ key: 'm:' + it.id, sig: (it.pending ? 'pending' : 'saved') + ':' + (it.edited_at || '') + (editing.has(it.id) ? ':edit' : ''), make: () => renderItem(it) });
   }
   const keep = new Set();
   let ref = list.firstChild;       // the next existing child, in document order
@@ -396,7 +616,118 @@ function render() {
     if (!keep.has(key)) { n.el.remove(); nodes.delete(key); }
   }
   if (atBottom) list.scrollTop = list.scrollHeight;
+  syncViewer();
 }
+
+// ---------------------------------------------------------------- image viewer
+const V = { list: [], i: -1, s: 1, x: 0, y: 0, ptrs: new Map(), moved: false, startX: 0 };
+const vimg = $('vimg'), vstage = $('vstage');
+function applyT() {
+  vimg.style.transform = `translate(-50%, -50%) translate(${V.x}px, ${V.y}px) scale(${V.s})`;
+  vstage.style.cursor = V.s > 1 ? 'grab' : 'default';
+}
+function resetT() { V.s = 1; V.x = V.y = 0; applyT(); }
+function showAt(i) {
+  V.i = i;
+  const it = V.list[i];
+  vimg.src = 'api/blobs/' + it.sha256;
+  $('vname').textContent = it.name || '';
+  $('vcount').textContent = (i + 1) + ' / ' + V.list.length;
+  $('vprev').hidden = i === 0;
+  $('vnext').hidden = i === V.list.length - 1;
+  resetT();
+  for (const n of [V.list[i - 1], V.list[i + 1]]) if (n) new Image().src = 'api/blobs/' + n.sha256;   // warm the cache
+}
+function openViewer(id) {
+  V.list = visibleItems().filter(isImageItem);
+  const i = V.list.findIndex(x => x.id === id);
+  if (i < 0) return;
+  if (document.activeElement) document.activeElement.blur();
+  closePopup();
+  $('viewer').hidden = false;
+  showAt(i);
+}
+function closeViewer() { $('viewer').hidden = true; vimg.removeAttribute('src'); }
+function step(d) { const i = V.i + d; if (i >= 0 && i < V.list.length) showAt(i); }
+// Called after every render: keeps the viewer valid when images arrive or vanish.
+function syncViewer() {
+  if ($('viewer').hidden) return;
+  const cur = V.list[V.i];
+  V.list = visibleItems().filter(isImageItem);
+  if (!V.list.length) return closeViewer();
+  const i = cur ? V.list.findIndex(x => x.id === cur.id) : -1;
+  if (i >= 0) {
+    V.i = i;
+    $('vcount').textContent = (i + 1) + ' / ' + V.list.length;
+    $('vprev').hidden = i === 0; $('vnext').hidden = i === V.list.length - 1;
+  } else showAt(Math.min(V.i, V.list.length - 1));      // the image was deleted elsewhere
+}
+// Zoom keeping the point under (cx, cy) fixed.
+function zoomAt(factor, cx, cy) {
+  const r = vstage.getBoundingClientRect();
+  const px = cx - (r.left + r.width / 2), py = cy - (r.top + r.height / 2);
+  const s = Math.min(12, Math.max(1, V.s * factor));
+  const k = s / V.s;
+  V.x = px - (px - V.x) * k; V.y = py - (py - V.y) * k; V.s = s;
+  if (s === 1) V.x = V.y = 0;
+  applyT();
+}
+vstage.addEventListener('wheel', e => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
+vstage.addEventListener('dblclick', e => { if (e.target.closest('.nav')) return; if (V.s > 1) resetT(); else zoomAt(2.5, e.clientX, e.clientY); });
+vstage.addEventListener('pointerdown', e => {
+  if (e.target.closest('.nav')) return;
+  vstage.setPointerCapture(e.pointerId);
+  V.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (V.ptrs.size === 1) { V.moved = false; V.startX = e.clientX; }
+  if (V.s > 1) vstage.style.cursor = 'grabbing';
+});
+vstage.addEventListener('pointermove', e => {
+  const p = V.ptrs.get(e.pointerId);
+  if (!p) return;
+  if (V.ptrs.size === 1) {
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    if (Math.abs(e.clientX - V.startX) > 4) V.moved = true;
+    if (V.s > 1) { V.x += dx; V.y += dy; applyT(); }
+  } else if (V.ptrs.size === 2) {                         // pinch
+    const [a, b] = [...V.ptrs.values()];
+    const before = Math.hypot(a.x - b.x, a.y - b.y);
+    const o = [...V.ptrs.entries()].find(([id]) => id !== e.pointerId)[1];
+    const after = Math.hypot(e.clientX - o.x, e.clientY - o.y);
+    V.moved = true;
+    if (before > 0) zoomAt(after / before, (e.clientX + o.x) / 2, (e.clientY + o.y) / 2);
+  }
+  p.x = e.clientX; p.y = e.clientY;
+});
+function endPointer(e) {
+  if (!V.ptrs.has(e.pointerId)) return;
+  const last = V.ptrs.size === 1;
+  V.ptrs.delete(e.pointerId);
+  applyT();
+  if (!last) return;
+  const dx = e.clientX - V.startX;
+  if (V.s === 1 && Math.abs(dx) > 70 && e.type === 'pointerup') step(dx < 0 ? 1 : -1);   // swipe
+  else if (!V.moved && e.type === 'pointerup' && e.target === vstage && V.s === 1) closeViewer();  // tap on the backdrop
+}
+vstage.addEventListener('pointerup', endPointer);
+vstage.addEventListener('pointercancel', endPointer);
+$('vprev').onclick = () => step(-1);
+$('vnext').onclick = () => step(1);
+$('vclose').onclick = closeViewer;
+$('vcopy').onclick = () => { const it = V.list[V.i]; if (it) copyImage(it, 'api/blobs/' + it.sha256); };
+$('vdl').onclick = () => { const it = V.list[V.i]; if (it) downloadImage(it, 'api/blobs/' + it.sha256); };
+$('vdel').onclick = async () => {
+  const it = V.list[V.i];
+  if (!it) return;
+  await deleteItem(it.id);
+  if (!items.has(it.id)) syncViewer();     // deleted: show the next image, or close
+};
+document.addEventListener('keydown', e => {
+  if ($('viewer').hidden) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeViewer(); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
+  else if (e.key === '0') resetT();
+});
 
 // ---------------------------------------------------------------- start
 (async () => {

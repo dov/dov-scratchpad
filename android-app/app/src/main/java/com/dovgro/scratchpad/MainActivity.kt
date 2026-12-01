@@ -19,6 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.dovgro.scratchpad.data.Item
+import com.dovgro.scratchpad.data.Markdown
 import com.dovgro.scratchpad.data.Locator
 import com.dovgro.scratchpad.data.Repo
 import com.dovgro.scratchpad.data.SyncWorker
@@ -185,7 +186,13 @@ class MainActivity : ComponentActivity() {
 
     private fun copy(item: Item) {
         val cm = getSystemService(ClipboardManager::class.java)
-        cm.setPrimaryClip(ClipData.newPlainText("Scratch Pad", item.text ?: return))
+        val raw = item.text ?: return
+        val blocks = Markdown.parse(raw)
+        // Rich targets (mail, documents) take the HTML; plain-text targets get the Markdown source as written.
+        cm.setPrimaryClip(
+            if (Markdown.hasFormatting(blocks)) ClipData.newHtmlText("Scratch Pad", raw, Markdown.toHtml(blocks))
+            else ClipData.newPlainText("Scratch Pad", raw)
+        )
         Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
     }
 }

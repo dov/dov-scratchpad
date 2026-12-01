@@ -42,9 +42,9 @@ object Photo {
     }
 
     /** Size the user sees: raw size with width and height swapped for the rotated orientations. */
-    fun displaySize(file: File): Pair<Int, Int> {
+    fun displaySize(file: File, orientation: Int = orientation(file)): Pair<Int, Int> {
         val (w, h) = rawSize(file)
-        return if (swapsAxes(orientation(file))) h to w else w to h
+        return if (swapsAxes(orientation)) h to w else w to h
     }
 
     /** A screen-sized, correctly oriented copy for the crop screen. */
@@ -68,11 +68,10 @@ object Photo {
     /**
      * Crops [src] to [crop] (a rectangle of the displayed picture) and scales it for [res], writing a JPEG to [dest].
      * Only the needed region is decoded, downsampled to within 2x of the target, so even a 50 MP photo stays
-     * within a few tens of MB. The rotation is baked into the pixels, so the result carries no EXIF tag.
+     * within a few tens of MB. The rotation is baked into the pixels (the EXIF orientation, or [orientation] if the user turned the picture), so the result carries no EXIF tag.
      * Returns the pixel size written.
      */
-    suspend fun process(src: File, crop: NormRect, res: Resolution, dest: File): Pair<Int, Int> = withContext(Dispatchers.IO) {
-        val orientation = orientation(src)
+    suspend fun process(src: File, crop: NormRect, res: Resolution, dest: File, orientation: Int = orientation(src)): Pair<Int, Int> = withContext(Dispatchers.IO) {
         val (rw, rh) = rawSize(src)
         val r = rawRect(crop, rw, rh, orientation)
         val (dw, dh) = if (swapsAxes(orientation)) r.h to r.w else r.w to r.h

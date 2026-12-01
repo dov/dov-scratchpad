@@ -78,4 +78,23 @@ class PhotoMathTest {
         assertTrue(NormRect.WHOLE.isWhole)
         assertFalse(NormRect(0.1f, 0f, 1f, 1f).isWhole)
     }
+
+    @Test fun rotateOrientationComposesWithMatrices() {
+        // A rect drawn on the picture turned q quarter turns selects the same raw pixels as that rect
+        // turned back (4 - q) quarter turns, drawn on the original orientation.
+        val d = NormRect(0.1f, 0.2f, 0.6f, 0.9f)
+        for (o in 1..8) for (q in 0..3) {
+            var back = d; repeat((4 - q) % 4) { back = back.rotatedCw() }
+            assertEquals("o=$o q=$q", rawRect(back, 4000, 3000, o), rawRect(d, 4000, 3000, rotateOrientation(o, q)))
+        }
+        assertEquals(6, rotateOrientation(1, 1)); assertEquals(3, rotateOrientation(1, 2)); assertEquals(8, rotateOrientation(1, 3))
+        for (o in 1..8) assertEquals(o, rotateOrientation(o, 4))
+    }
+
+    @Test fun rotatedCrop() {
+        assertEquals(NormRect(0.5f, 0f, 1f, 0.5f), NormRect(0f, 0f, 0.5f, 0.5f).rotatedCw())
+        val r = NormRect(0.1f, 0.2f, 0.6f, 0.9f)
+        var x = r; repeat(4) { x = x.rotatedCw() }
+        assertEquals(r.left, x.left, 1e-6f); assertEquals(r.bottom, x.bottom, 1e-6f)
+    }
 }

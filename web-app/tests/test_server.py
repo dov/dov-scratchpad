@@ -69,6 +69,33 @@ class ServerTest(unittest.TestCase):
         self.assertGreater(ch["items"][0]["seq"], it["seq"])
         self.assertEqual(self.j("DELETE", "/api/items/" + str(uuid.uuid4()))[0], 404)
 
+    def test_edit(self):
+        iid = str(uuid.uuid4())
+        self.j("POST", "/api/items", {"id": iid, "kind": "text", "text": "one", "created_at": 5})
+        _, base = self.j("GET", "/api/changes?since=0")
+        st, it = self.j("PUT", "/api/items/" + iid, {"text": "two", "edited_at": 1000})
+        self.assertEqual((st, it["text"], it["edited_at"], it["created_at"]), (200, "two", 1000, 5))
+        _, ch = self.j("GET", "/api/changes?since=%d" % base["seq"])      # an edit shows up as a change
+        self.assertEqual([i["text"] for i in ch["items"] if i["id"] == iid], ["two"])
+        st, it = self.j("PUT", "/api/items/" + iid, {"text": "stale", "edited_at": 500})   # older edit is ignored
+        self.assertEqual((st, it["text"]), (200, "two"))
+        self.assertEqual(self.j("PUT", "/api/items/" + iid, {"text": "  "})[0], 400)
+        self.assertEqual(self.j("PUT", "/api/items/" + iid, {"name": "x"})[0], 400)
+        self.assertEqual(self.j("PUT", "/api/items/" + str(uuid.uuid4()), {"text": "x"})[0], 404)
+        self.j("DELETE", "/api/items/" + iid)
+        self.assertEqual(self.j("PUT", "/api/items/" + iid, {"text": "x"})[0], 404)
+
+    def test_edit_file_name_and_note(self):
+        data = b"hello"
+        sha = hashlib.sha256(data).hexdigest()
+        self.req("PUT", "/api/blobs/" + sha, raw=data)
+        iid = str(uuid.uuid4())
+        self.j("POST", "/api/items", {"id": iid, "kind": "file", "name": "a.txt", "mime": "text/plain",
+                                      "size": 5, "sha256": sha, "text": "note"})
+        st, it = self.j("PUT", "/api/items/" + iid, {"name": "b.txt", "text": "", "edited_at": 7})
+        self.assertEqual((st, it["name"], it["text"], it["sha256"]), (200, "b.txt", None, sha))
+        self.assertEqual(self.req("GET", "/api/blobs/" + sha)[1], data)
+
     def test_blob_flow(self):
         data = os.urandom(5000)
         sha = hashlib.sha256(data).hexdigest()

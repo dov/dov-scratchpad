@@ -39,33 +39,7 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-private val URL_RE = Regex("https?://[^\\s<>\"']+")
-
-/** One paragraph of text; its base direction comes from its first strong character. */
-@Composable
-fun Paragraph(line: String) {
-    val linkColor = MaterialTheme.colorScheme.primary
-    val styled = remember(line, linkColor) {
-        buildAnnotatedString {
-            var last = 0
-            for (m in URL_RE.findAll(line)) {
-                append(line.substring(last, m.range.first))
-                withLink(LinkAnnotation.Url(m.value, TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)))) {
-                    append(m.value)
-                }
-                last = m.range.last + 1
-            }
-            append(line.substring(last))
-        }
-    }
-    Text(
-        if (line.isEmpty()) AnnotatedString(" ") else styled,
-        style = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, textDirection = TextDirection.Content),
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.fillMaxWidth(),
-    )
-}
-
+private val EDITED_FORMAT = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
 private val thumbs = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap) = value.byteCount
 }
@@ -127,28 +101,36 @@ fun humanSize(n: Long): String {
 @Composable
 fun Bubble(
     repo: Repo, item: Item,
-    onOpen: () -> Unit, onShare: () -> Unit, onCopy: () -> Unit, onCopyImage: () -> Unit, onSave: () -> Unit, onDelete: () -> Unit,
+    onOpen: () -> Unit, onShare: () -> Unit, onCopy: () -> Unit, onCopyImage: () -> Unit, onSave: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    var linkUrl by remember { mutableStateOf<String?>(null) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val time = remember(item.createdAt) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(item.createdAt)) }
     Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp)) {
         Surface(
             shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp,
             modifier = Modifier.widthIn(max = 340.dp).alpha(if (item.state == State.PENDING_ADD) 0.6f else 1f)
-                .combinedClickable(onClick = {}, onLongClick = { menu = true }),
+                .combinedClickable(onClick = {}, onLongClick = { linkUrl = null; menu = true }),
         ) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).width(IntrinsicSize.Max)) {
                 if (item.isFile) {
-                    if (item.isImage) Thumb(repo, item, onOpen, onLongClick = { menu = true })
-                    else Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { menu = true }).padding(vertical = 4.dp),
+                    if (item.isImage) Thumb(repo, item, onOpen, onLongClick = { linkUrl = null; menu = true })
+                    else if (item.isAudio && item.state != State.FAILED && !item.sha256.isNullOrEmpty()) AudioInline(repo, item, onLongClick = { linkUrl = null; menu = true })
+                    else Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { linkUrl = null; menu = true }).padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(if (item.mime?.startsWith("video/") == true) "🎞" else "📄", fontSize = 24.sp)
+                        Text(if (item.isVideo) "▶" else if (item.isAudio) "🎵" else "📄", fontSize = 24.sp)
                         Text(item.name ?: "file", color = MaterialTheme.colorScheme.primary,
                             style = TextStyle(textDirection = TextDirection.Content))
                     }
                     Spacer(Modifier.height(4.dp))
                 }
-                item.text?.split('\n')?.forEach { Paragraph(it) }
+                item.text?.let { MarkdownText(it, onLongClick = { url -> linkUrl = url; menu = true }) }
+                item.editedAt?.let {
+                    Text("edited at " + EDITED_FORMAT.format(Date(it)), fontSize = 12.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = TextStyle(textDirection = TextDirection.Ltr))
+                }
                 Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     val meta = buildString {
                         append(time)
@@ -163,11 +145,17 @@ fun Bubble(
                 }
             }
             DropdownMenu(menu, { menu = false }) {
+                linkUrl?.let { u ->
+                    DropdownMenuItem({ Text("Open link") }, { menu = false; runCatching { uriHandler.openUri(u) } })
+                    DropdownMenuItem({ Text("Copy link") }, { menu = false; clipboard.setText(androidx.compose.ui.text.AnnotatedString(u)) })
+                }
                 if (!item.text.isNullOrEmpty()) DropdownMenuItem({ Text("Copy text") }, { menu = false; onCopy() })
                 if (item.isImage && item.state != State.FAILED) DropdownMenuItem({ Text("Copy image") }, { menu = false; onCopyImage() })
-                if (item.isFile && item.state != State.FAILED && !item.isImage) DropdownMenuItem({ Text("Open") }, { menu = false; onOpen() })
+                if (item.isVideo && item.state != State.FAILED) DropdownMenuItem({ Text("Play") }, { menu = false; onOpen() })
+                if (item.isFile && item.state != State.FAILED && !item.isImage && !item.isVideo) DropdownMenuItem({ Text("Open") }, { menu = false; onOpen() })
                 if (item.isFile && item.state != State.FAILED) DropdownMenuItem({ Text("Save as…") }, { menu = false; onSave() })
                 if (item.state != State.FAILED) DropdownMenuItem({ Text("Share") }, { menu = false; onShare() })
+                if (item.state == State.SYNCED || item.state == State.PENDING_EDIT) DropdownMenuItem({ Text("Edit…") }, { menu = false; onEdit() })
                 DropdownMenuItem({ Text("Delete") }, { menu = false; onDelete() })
             }
         }

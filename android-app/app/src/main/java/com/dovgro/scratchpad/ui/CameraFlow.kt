@@ -1,6 +1,7 @@
 package com.dovgro.scratchpad.ui
 
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -208,20 +209,25 @@ private fun CropScreen(repo: Repo, file: File, onRetake: () -> Unit, onDone: () 
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val preview by produceState<Bitmap?>(null, file) { value = Photo.preview(file, 2400) }
-    val shown = remember(file) { Photo.displaySize(file) }          // the size the user sees, in pixels
+    var turns by remember { mutableIntStateOf(0) }                  // extra quarter turns clockwise chosen by the user
+    val orientation = rotateOrientation(remember(file) { Photo.orientation(file) }, turns)
+    val shown = remember(file, orientation) { Photo.displaySize(file, orientation) }   // the size the user sees, in pixels
     var crop by remember { mutableStateOf(NormRect.WHOLE) }         // the crop that has been applied
     var draft by remember { mutableStateOf(NormRect.WHOLE) }        // the rectangle being edited
     var editing by remember { mutableStateOf(false) }
     var res by remember { mutableStateOf(Resolution.MEDIUM) }
     var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
     BackHandler { if (editing) editing = false else onRetake() }
+    fun rotate() { turns = (turns + 1) % 4; crop = crop.rotatedCw(); draft = draft.rotatedCw() }
 
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
+    Column(Modifier.fillMaxSize().background(Color.Black).imePadding()) {
         Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (editing) {
                 TextButton({ editing = false }) { Text("Cancel", color = Color.White) }
                 Spacer(Modifier.weight(1f))
+                TextButton(::rotate) { Text("↻", color = Color.White, fontSize = 22.sp) }
                 TextButton({ draft = NormRect.WHOLE }, enabled = !draft.isWhole) {
                     Text("Reset", color = if (draft.isWhole) Color.Gray else Color.White)
                 }
@@ -230,10 +236,15 @@ private fun CropScreen(repo: Repo, file: File, onRetake: () -> Unit, onDone: () 
                 TextButton(onRetake, enabled = !busy) { Text("Retake", color = Color.White) }
                 Spacer(Modifier.weight(1f))
                 if (!crop.isWhole) TextButton({ crop = NormRect.WHOLE }, enabled = !busy) { Text("Reset crop", color = Color.White) }
+                TextButton(::rotate, enabled = !busy && preview != null) { Text("↻", color = Color.White, fontSize = 22.sp) }
                 TextButton({ draft = crop; editing = true }, enabled = !busy && preview != null) { Text("Crop", color = Color.White) }
             }
         }
-        val bmp = preview
+        val base = preview
+        val bmp = remember(base, turns) {
+            if (base == null || turns == 0) base
+            else Bitmap.createBitmap(base, 0, 0, base.width, base.height, Matrix().apply { postRotate(90f * turns) }, true)
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (bmp == null) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
@@ -245,6 +256,15 @@ private fun CropScreen(repo: Repo, file: File, onRetake: () -> Unit, onDone: () 
             }
         }
         if (!editing) {
+            OutlinedTextField(
+                note, { note = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp), enabled = !busy,
+                placeholder = { Text("Note (searchable)", color = Color.Gray) }, maxLines = 3,
+                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 15.sp,
+                    textDirection = androidx.compose.ui.text.style.TextDirection.Content),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.White, unfocusedBorderColor = Color.Gray, cursorColor = Color.White,
+                    disabledBorderColor = Color.DarkGray, disabledTextColor = Color.Gray),
+            )
             // Resolution of the cropped picture
             val cw = ((crop.right - crop.left) * shown.first).roundToInt().coerceAtLeast(1)
             val ch = ((crop.bottom - crop.top) * shown.second).roundToInt().coerceAtLeast(1)
@@ -272,12 +292,12 @@ private fun CropScreen(repo: Repo, file: File, onRetake: () -> Unit, onDone: () 
                     scope.launch {
                         try {
                             val (w, h) = outputSize(cw, ch, Resolution.FULL)
-                            if (res == Resolution.FULL && crop.isWhole && w == cw && h == ch) {
-                                repo.addFile(file, Photo.newName(), "image/jpeg")       // untouched original bytes
+                            if (res == Resolution.FULL && crop.isWhole && turns == 0 && w == cw && h == ch) {
+                                repo.addFile(file, Photo.newName(), "image/jpeg", note)       // untouched original bytes
                             } else {
                                 val out = File(file.parentFile, "out_${System.currentTimeMillis()}.jpg")
-                                Photo.process(file, crop, res, out)
-                                repo.addFile(out, Photo.newName(), "image/jpeg")
+                                Photo.process(file, crop, res, out, orientation)
+                                repo.addFile(out, Photo.newName(), "image/jpeg", note)
                                 out.delete()
                             }
                             file.delete()

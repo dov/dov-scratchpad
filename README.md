@@ -20,21 +20,33 @@ delete it and it disappears everywhere.
 | Add from other apps | *Share to Scratch Pad* (text, one or several files) | paste and drag-and-drop |
 | Photos | built-in camera (front or back), crop, Full / Medium / Low resolution | paste or attach |
 | Location | sends coordinates and a maps link | |
+| Edit | long press → *Edit…*: text, or a file's name and note | *edit* under a message (Ctrl+Enter saves) |
+| Voice message | microphone icon in the attach row: records AAC (.m4a) with pause and resume, Send posts it as audio | |
 | Search | search icon in the top bar | search box in the header |
 | Image actions | long press: copy image, save as, share, delete | *Image ▾* menu: copy, download, delete |
+| Media player | video: full-screen player; audio: inline player in the message (play/pause, seek bar) | built-in `<video>` / `<audio>` controls |
 | Image viewer | full screen: swipe between images, pinch / double-tap zoom | opens in a new tab |
 | Refresh | pull down at the top of the list (updates normally arrive live) | automatic |
 
 **Taking a photo (Android).** The paperclip opens a row of icons: document, camera, location.
 The camera screen has a switch button for the front and back cameras. After the shot you can pinch-zoom
-the picture to check it, then tap **Crop** to drag a crop rectangle and **Done** to apply it. Choose
+the picture to check it, tap **↻** to turn the picture a quarter turn clockwise (for a shot taken sideways with auto-rotate off), then tap **Crop** to drag a crop rectangle and **Done** to apply it. Choose
 **Full** (the original; untouched if you did not crop), **Medium** (longest side 1600 px) or **Low**
-(800 px), each shown with its real size, and **Send**. Only the cropped part is decoded, so even a 50 MP
+(800 px), each shown with its real size, an optional searchable note, and **Send**. Only the cropped part is decoded, so even a 50 MP
 photo is handled in bounded memory. The result is a plain JPEG with the rotation baked in.
 
 **Location (Android).** Sends a message like `📍 32.085300, 34.781800 (±12 m)` with an
 `https://maps.google.com/?q=…` link. It uses the system location service directly (no Google Play
 services) and works with approximate location only. To use another map, change `Locator.message`.
+
+**Formatting.** Message text is Markdown, in both apps: `# headers` (1-6), `**bold**`, `*italic*` or `_italic_`,
+`~~strikethrough~~`, `++underline++`, lists with `- `, `* ` or `+ `, numbered lists (`1. `), `` `inline code` `` and
+preformatted blocks fenced with three backticks (or on one line: three backticks, text, three backticks). A backslash escapes a
+marker (`\*`). Every line, header and list item keeps its own text direction, so Hebrew and English still mix correctly.
+
+**Copying a message.** The clipboard gets both forms: the formatted text (HTML) for targets that understand it, such as mail
+or a document editor, and the Markdown source as plain text for targets that only take text, such as a terminal or code editor.
+A message without any formatting is copied as plain text only.
 
 **Search.** Matches message text, captions and file names. It ignores case, accents and Hebrew niqqud,
 and every word has to match, in any order. While a search is active, the Android image viewer pages
@@ -42,7 +54,7 @@ through the matching images only.
 
 ## How it works
 
-Every message is immutable and has a client-generated UUID. A delete leaves a tombstone. The server
+Every message has a client-generated UUID and keeps its `created_at`; an edit changes its text or name in place, stamps `edited_at`, and gets a new `seq` so every client picks it up (the latest edit wins). A delete leaves a tombstone. The server
 numbers every change with an increasing `seq`, and each client remembers the last `seq` it has seen,
 so there are no merge conflicts and no per-client state on the server.
 
@@ -51,6 +63,7 @@ so there are no merge conflicts and no per-client state on the server.
 | `POST /api/login` / `POST /api/logout` | Sets / clears the cookie used by the web page |
 | `GET /api/changes?since=N` | New items and tombstones after `seq` N |
 | `POST /api/items` | Add an item (text, or a file already uploaded); idempotent on the id |
+| `PUT /api/items/<id>` | Edit the text and/or name (`{"text", "name", "edited_at"}`); the message then shows *edited at …* |
 | `DELETE /api/items/<id>` | Delete an item |
 | `PUT /api/blobs/<sha256>` | Upload file contents, verified against the hash |
 | `GET /api/blobs/<sha256>` | Download (supports Range, so videos stream) |

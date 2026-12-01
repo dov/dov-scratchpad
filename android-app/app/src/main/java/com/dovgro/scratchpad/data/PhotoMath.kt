@@ -15,7 +15,24 @@ enum class Resolution(val label: String, val maxSide: Int?, val jpegQuality: Int
 data class NormRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     val isWhole get() = left <= 0.001f && top <= 0.001f && right >= 0.999f && bottom >= 0.999f
 
+    /** The same rectangle after the picture it lies on is turned a quarter turn clockwise. */
+    fun rotatedCw() = NormRect(1f - bottom, left, 1f - top, right)
+
     companion object { val WHOLE = NormRect(0f, 0f, 1f, 1f) }
+}
+
+/**
+ * The EXIF orientation value that shows the same picture as [orientation] turned by a further [quarterTurns]
+ * clockwise. An orientation is a rotation followed by an optional mirror; turning a mirrored picture clockwise
+ * means turning its raw pixels the other way.
+ */
+fun rotateOrientation(orientation: Int, quarterTurns: Int): Int {
+    val (rot, mirror) = when (orientation) {
+        2 -> 0 to true; 3 -> 2 to false; 4 -> 2 to true; 5 -> 1 to true
+        6 -> 1 to false; 7 -> 3 to true; 8 -> 3 to false; else -> 0 to false
+    }
+    val r = Math.floorMod(if (mirror) rot - quarterTurns else rot + quarterTurns, 4)
+    return if (mirror) when (r) { 0 -> 2; 1 -> 5; 2 -> 4; else -> 7 } else when (r) { 0 -> 1; 1 -> 6; 2 -> 3; else -> 8 }
 }
 
 data class PxRect(val x: Int, val y: Int, val w: Int, val h: Int)

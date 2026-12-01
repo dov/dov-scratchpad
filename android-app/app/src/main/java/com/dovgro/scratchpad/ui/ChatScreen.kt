@@ -86,9 +86,15 @@ fun ChatScreen(
     var showSettings by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<Item?>(null) }
     var viewerId by remember { mutableStateOf<String?>(null) }
+    var playerId by remember { mutableStateOf<String?>(null) }
+    var editTarget by remember { mutableStateOf<Item?>(null) }
+    var showVoice by remember { mutableStateOf(false) }
     var showCamera by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val focus = LocalFocusManager.current
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) showVoice = true else Toast.makeText(context, "Microphone permission is needed to record", Toast.LENGTH_LONG).show()
+    }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) showCamera = true else Toast.makeText(context, "Camera permission is needed to take photos", Toast.LENGTH_LONG).show()
     }
@@ -128,15 +134,20 @@ fun ChatScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        is Row.Msg -> Bubble(repo, row.item, onOpen = { if (row.item.isImage) viewerId = row.item.id else onOpen(row.item) }, onShare = { onShare(row.item) },
+                        is Row.Msg -> Bubble(repo, row.item, onOpen = { if (row.item.isImage) viewerId = row.item.id else if (row.item.isVideo) playerId = row.item.id else onOpen(row.item) }, onShare = { onShare(row.item) },
                             onCopy = { onCopy(row.item) }, onCopyImage = { onCopyImage(row.item) },
-                            onSave = { onSave(row.item) }, onDelete = { confirmDelete = row.item })
+                            onSave = { onSave(row.item) }, onEdit = { editTarget = row.item }, onDelete = { confirmDelete = row.item })
                     }
                 }
             }
         }
         Composer(
             onSend = { repo.addText(it) }, onDocument = onDocument, onLocation = onLocation,
+            onVoice = {
+                focus.clearFocus()
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) showVoice = true
+                else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            },
             onPhoto = {
                 focus.clearFocus()                      // hide the keyboard so it does not shift the camera screen
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) showCamera = true
@@ -149,7 +160,31 @@ fun ChatScreen(
         if (images.none { it.id == id }) viewerId = null
         else ImageViewer(repo, images, id, onShare = onShare, onClose = { viewerId = null })
     }
+    playerId?.let { id ->
+        val media = shown.firstOrNull { it.id == id && it.isVideo && it.state != State.FAILED }
+        if (media == null) playerId = null
+        else MediaPlayerScreen(repo, media, onShare = onShare, onClose = { playerId = null })
+    }
+    if (showVoice) VoiceRecorder(repo, onClose = { showVoice = false })
     if (showCamera) CameraFlow(repo, onClose = { showCamera = false })
+    }
+
+    editTarget?.let { item ->
+        var name by remember(item.id) { mutableStateOf(item.name ?: "") }
+        var text by remember(item.id) { mutableStateOf(item.text ?: "") }
+        AlertDialog(
+            onDismissRequest = { editTarget = null },
+            title = { Text("Edit") },
+            text = {
+                if (item.isFile) NameNoteFields(name, { name = it }, text, { text = it })
+                else OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), maxLines = 10,
+                    textStyle = TextStyle(textDirection = TextDirection.Content))
+            },
+            confirmButton = {
+                TextButton(enabled = item.isFile || text.isNotBlank(), onClick = { repo.edit(item, text, name); editTarget = null }) { Text("Save") }
+            },
+            dismissButton = { TextButton({ editTarget = null }) { Text("Cancel") } },
+        )
     }
 
     confirmDelete?.let { item ->
@@ -223,7 +258,7 @@ private fun TopBar(
     }
 }
 
-private enum class AttachGlyph { DOCUMENT, CAMERA, LOCATION }
+private enum class AttachGlyph { DOCUMENT, CAMERA, LOCATION, VOICE }
 
 /** A round coloured button with a white line glyph and a caption, like the attach sheets of Telegram and WhatsApp. */
 @Composable
@@ -257,6 +292,13 @@ private fun AttachOption(label: String, color: Color, glyph: AttachGlyph, onClic
                         drawPath(body, Color.White, style = st)
                         drawCircle(Color.White, 4.6f * k, o(14f, 15f), style = st)
                     }
+                    AttachGlyph.VOICE -> {
+                        drawRoundRect(Color.White, o(10.5f, 3f), androidx.compose.ui.geometry.Size(7f * k, 13f * k),
+                            androidx.compose.ui.geometry.CornerRadius(3.5f * k), style = st)
+                        drawArc(Color.White, 0f, 180f, false, o(6f, 8f), androidx.compose.ui.geometry.Size(16f * k, 12f * k), style = st)
+                        drawLine(Color.White, o(14f, 20f), o(14f, 25f), 2.2f * k, StrokeCap.Round)
+                        drawLine(Color.White, o(10f, 25f), o(18f, 25f), 2.2f * k, StrokeCap.Round)
+                    }
                     AttachGlyph.LOCATION -> {
                         val pin = Path().apply {
                             moveTo(14f * k, 25f * k)
@@ -276,7 +318,7 @@ private fun AttachOption(label: String, color: Color, glyph: AttachGlyph, onClic
 }
 
 @Composable
-private fun Composer(onSend: (String) -> Unit, onDocument: () -> Unit, onPhoto: () -> Unit, onLocation: () -> Unit) {
+private fun Composer(onSend: (String) -> Unit, onDocument: () -> Unit, onPhoto: () -> Unit, onLocation: () -> Unit, onVoice: () -> Unit) {
     var text by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -291,6 +333,7 @@ private fun Composer(onSend: (String) -> Unit, onDocument: () -> Unit, onPhoto: 
                     AttachOption("Document", Color(0xFF5157AE), AttachGlyph.DOCUMENT) { menu = false; onDocument() }
                     AttachOption("Camera", Color(0xFFD3396D), AttachGlyph.CAMERA) { menu = false; onPhoto() }
                     AttachOption("Location", Color(0xFF1FA855), AttachGlyph.LOCATION) { menu = false; onLocation() }
+                    AttachOption("Voice", Color(0xFFE8710A), AttachGlyph.VOICE) { menu = false; onVoice() }
                 }
             }
         }
