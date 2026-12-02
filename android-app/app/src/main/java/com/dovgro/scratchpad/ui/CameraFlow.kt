@@ -43,7 +43,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.dovgro.scratchpad.data.*
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.File
 import kotlin.coroutines.resume
@@ -68,7 +70,34 @@ fun CameraFlow(repo: Repo, onClose: () -> Unit) {
     else CropScreen(repo, f, onRetake = { f.delete(); shot = null }, onDone = onClose)
 }
 
-private suspend fun <T> ListenableFuture<T>.await(ctx: android.content.Context): T = suspendCancellableCoroutine { c ->
+/** Send a picture from the phone's gallery: copy it aside, then offer the same crop / resolution screen as a fresh photo. */
+@Composable
+fun ImageFlow(repo: Repo, uri: android.net.Uri, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var file by remember { mutableStateOf<File?>(null) }
+    var jpeg by remember { mutableStateOf(true) }
+    LaunchedEffect(uri) {
+        try {
+            withContext(Dispatchers.IO) {
+                capturesDir(ctx).deleteRecursively()
+                val f = File(capturesDir(ctx).apply { mkdirs() }, "pick_${System.currentTimeMillis()}.jpg")
+                ctx.contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
+                jpeg = ctx.contentResolver.getType(uri) == "image/jpeg"
+                f
+            }.let { file = it }
+        } catch (e: Exception) {
+            Toast.makeText(ctx, "Could not open the picture: ${e.message}", Toast.LENGTH_LONG).show(); onClose()
+        }
+    }
+    DisposableEffect(Unit) { onDispose { capturesDir(ctx).deleteRecursively() } }
+    val f = file
+    if (f == null) {
+        Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) { CircularProgressIndicator(color = Color.White) }
+        BackHandler(onBack = onClose)
+    } else CropScreen(repo, f, onRetake = onClose, onDone = onClose, retakeLabel = "Cancel", original = jpeg)
+}
+
+internal suspend fun <T> ListenableFuture<T>.await(ctx: android.content.Context): T = suspendCancellableCoroutine { c ->
     addListener({
         try { c.resume(get()) } catch (e: Exception) { c.resumeWithException(e) }
     }, ContextCompat.getMainExecutor(ctx))
@@ -205,7 +234,7 @@ private fun cropBitmap(bmp: Bitmap, crop: NormRect): Bitmap {
  * editor with a draggable rectangle, and "Done" brings back the view showing just the cropped part.
  */
 @Composable
-private fun CropScreen(repo: Repo, file: File, onRetake: () -> Unit, onDone: () -> Unit) {
+private fun CropScreen(repo: Repo, file: File, onRetake: () -> Unit, onDone: () -> Unit, retakeLabel: String = "Retake", original: Boolean = true) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val preview by produceState<Bitmap?>(null, file) { value = Photo.preview(file, 2400) }
@@ -233,7 +262,7 @@ private fun CropScreen(repo: Repo, file: File, onRetake: () -> Unit, onDone: () 
                 }
                 TextButton({ crop = draft; editing = false }) { Text("Done", color = Color.White) }
             } else {
-                TextButton(onRetake, enabled = !busy) { Text("Retake", color = Color.White) }
+                TextButton(onRetake, enabled = !busy) { Text(retakeLabel, color = Color.White) }
                 Spacer(Modifier.weight(1f))
                 if (!crop.isWhole) TextButton({ crop = NormRect.WHOLE }, enabled = !busy) { Text("Reset crop", color = Color.White) }
                 TextButton(::rotate, enabled = !busy && preview != null) { Text("↻", color = Color.White, fontSize = 22.sp) }
@@ -292,7 +321,7 @@ private fun CropScreen(repo: Repo, file: File, onRetake: () -> Unit, onDone: () 
                     scope.launch {
                         try {
                             val (w, h) = outputSize(cw, ch, Resolution.FULL)
-                            if (res == Resolution.FULL && crop.isWhole && turns == 0 && w == cw && h == ch) {
+                            if (original && res == Resolution.FULL && crop.isWhole && turns == 0 && w == cw && h == ch) {
                                 repo.addFile(file, Photo.newName(), "image/jpeg", note)       // untouched original bytes
                             } else {
                                 val out = File(file.parentFile, "out_${System.currentTimeMillis()}.jpg")

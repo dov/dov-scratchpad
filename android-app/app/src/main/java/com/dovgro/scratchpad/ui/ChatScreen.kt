@@ -97,6 +97,8 @@ fun ChatScreen(
     var editTarget by remember { mutableStateOf<Item?>(null) }
     var showVoice by remember { mutableStateOf(false) }
     var showCamera by remember { mutableStateOf(false) }
+    var showPhotos by remember { mutableStateOf(false) }
+    var pickedUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -164,8 +166,7 @@ fun ChatScreen(
             },
             onPhoto = {
                 focus.clearFocus()                      // hide the keyboard so it does not shift the camera screen
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) showCamera = true
-                else cameraPermission.launch(Manifest.permission.CAMERA)
+                showPhotos = true
             },
         )
     }
@@ -181,6 +182,16 @@ fun ChatScreen(
     }
     if (showVoice) VoiceRecorder(repo, onClose = { showVoice = false })
     if (showCamera) CameraFlow(repo, onClose = { showCamera = false })
+    if (showPhotos) PhotoSheet(
+        onDismiss = { showPhotos = false },
+        onCamera = {
+            showPhotos = false
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) showCamera = true
+            else cameraPermission.launch(Manifest.permission.CAMERA)
+        },
+        onPick = { showPhotos = false; pickedUri = it },
+    )
+    pickedUri?.let { ImageFlow(repo, it, onClose = { pickedUri = null }) }
     }
 
     editTarget?.let { item ->
@@ -272,7 +283,7 @@ private fun TopBar(
     }
 }
 
-private enum class AttachGlyph { DOCUMENT, CAMERA, LOCATION, VOICE }
+private enum class AttachGlyph { DOCUMENT, PHOTO, LOCATION, VOICE }
 
 /** The microphone line glyph on a 28x28 grid scaled by [k]. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMic(color: Color, k: Float) {
@@ -308,14 +319,15 @@ private fun AttachOption(label: String, color: Color, glyph: AttachGlyph, onClic
                         drawLine(Color.White, o(11f, 15f), o(18f, 15f), 2.2f * k, StrokeCap.Round)
                         drawLine(Color.White, o(11f, 19.5f), o(18f, 19.5f), 2.2f * k, StrokeCap.Round)
                     }
-                    AttachGlyph.CAMERA -> {
-                        val body = Path().apply {
-                            moveTo(10f * k, 7f * k); lineTo(11.6f * k, 4.5f * k); lineTo(16.4f * k, 4.5f * k); lineTo(18f * k, 7f * k)
-                            lineTo(23f * k, 7f * k); lineTo(25f * k, 9f * k); lineTo(25f * k, 22f * k); lineTo(23f * k, 24f * k)
-                            lineTo(5f * k, 24f * k); lineTo(3f * k, 22f * k); lineTo(3f * k, 9f * k); lineTo(5f * k, 7f * k); close()
-                        }
-                        drawPath(body, Color.White, style = st)
-                        drawCircle(Color.White, 4.6f * k, o(14f, 15f), style = st)
+                    AttachGlyph.PHOTO -> {
+                        // A framed picture with a sun and two hills.
+                        drawRoundRect(Color.White, o(3f, 5f), androidx.compose.ui.geometry.Size(22f * k, 18f * k),
+                            androidx.compose.ui.geometry.CornerRadius(3f * k), style = st)
+                        drawCircle(Color.White, 2.2f * k, o(19f, 10.5f), style = st)
+                        drawPath(Path().apply {
+                            moveTo(3.5f * k, 21f * k); lineTo(10f * k, 14f * k); lineTo(15f * k, 19f * k)
+                            lineTo(18f * k, 16f * k); lineTo(24.5f * k, 22f * k)
+                        }, Color.White, style = st)
                     }
                     AttachGlyph.VOICE -> {
                         drawMic(Color.White, k)
@@ -359,7 +371,7 @@ private fun Composer(onSend: (String) -> Unit, onDocument: () -> Unit, onPhoto: 
             DropdownMenu(menu, { menu = false }) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     AttachOption("Document", Color(0xFF5157AE), AttachGlyph.DOCUMENT) { menu = false; onDocument() }
-                    AttachOption("Camera", Color(0xFFD3396D), AttachGlyph.CAMERA) { menu = false; onPhoto() }
+                    AttachOption("Photo", Color(0xFFD3396D), AttachGlyph.PHOTO) { menu = false; onPhoto() }
                     AttachOption("Location", Color(0xFF1FA855), AttachGlyph.LOCATION) { menu = false; onLocation() }
                     AttachOption("Voice", Color(0xFFE8710A), AttachGlyph.VOICE) { menu = false; onVoice() }
                 }
