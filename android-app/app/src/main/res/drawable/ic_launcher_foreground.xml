@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- same artwork as web-app/static/icon.svg; scaled to fit the adaptive-icon safe zone -->
-    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.78" android:scaleY="0.78">
-        <path android:strokeColor="#FFFFFF" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"
-            android:pathData="M24,14H84a14,14 0 0 1 14,14V64a14,14 0 0 1,-14,14H50L26,98V78H24A14,14 0 0 1,10,64V28A14,14 0 0 1,24,14Z" />
-        <group android:rotation="-35.118093">
-            <path android:fillColor="#F9F9F9" android:pathData="m 10.247819,64.312759 35.640719,0.03031 c 2.215999,0.0019 4,1.784 4,4 l 0,6.833735 c 0,2.216 -1.784163,4.026931 -4,4 l -35.14949,-0.427201 c -2.2158366,-0.02693 -20.771011,-4.00709 -25.787047,-6.781336 3.973794,-2.412332 19.8348703,-7.660155 25.295818,-7.65551 z" />
+    <!-- scaled slightly so the artwork stays inside the adaptive-icon safe zone -->
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.9" android:scaleY="0.9">
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="4.5" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M34,28H78a10,10 0 0 1,10 10V62a10,10 0 0 1,-10 10H52L36,86V72H34A10,10 0 0 1,24 62V38A10,10 0 0 1,34 28Z" />
+        <group android:translateX="57" android:translateY="50" android:rotation="45">
+            <path android:strokeColor="#FFFFFF" android:strokeWidth="3.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+                android:pathData="M-4.5,-10H4.5V10L0,18L-4.5,10ZM-4.5,10H4.5M-4.5,-10V-14a4.5,4.5 0 0 1,9 0V-10" />
         </group>
     </group>
 </vector>
