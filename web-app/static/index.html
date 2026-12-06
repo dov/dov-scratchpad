@@ -425,9 +425,14 @@ function mdClose(s, d, i) {
 function mdHasFormatting(blocks) {
   return blocks.some(b => b.t !== 'p' || b.runs.some(r => r.bold || r.italic || r.strike || r.underline || r.code || r.url));
 }
+// Show a URL the way a browser toolbar does: percent-encoded non-ASCII (Hebrew etc.) as letters.
+// ASCII escapes such as %20 or %26 stay encoded, and the href keeps the original URL.
+function prettyUrl(u) {
+  return u.replace(/(?:%[89A-Fa-f][0-9A-Fa-f])+/g, m => { try { return decodeURIComponent(m); } catch { return m; } });
+}
 // DOM for one run: nested elements, built with textContent only (no HTML injection).
 function mdRunNode(r) {
-  let n = document.createTextNode(r.text);
+  let n = document.createTextNode(r.url ? prettyUrl(r.text) : r.text);
   const wrap = tag => { const e = document.createElement(tag); e.append(n); n = e; };
   if (r.code) wrap('code');
   if (r.bold) wrap('strong');
