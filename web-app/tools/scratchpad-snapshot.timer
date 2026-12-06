@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly Scratch Pad backup snapshot
+
+[Timer]
+OnBootSec=2min
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,7 @@
+[Unit]
+Description=Scratch Pad backup snapshot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/scratchpad/server/snapshot.py
+Environment=SP_DATA=%h/scratchpad-data
