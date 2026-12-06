@@ -6,6 +6,7 @@ others; delete it and it disappears everywhere.
 
 * **Android app** (Kotlin, Jetpack Compose) with a *Share to Scratch Pad* target
 * **Web app**: a single static page with paste and drag-and-drop
+* **Linux desktop app** (PySide6, QtWebEngine): the web app in its own window with a tray icon and panel launcher
 * **Server**: one Python file, standard library only, SQLite + files on disk
 * **Yours**: one user, one access token, HTTPS only, no cloud service in between
 
@@ -48,6 +49,21 @@ See [docs/features.md](docs/features.md) for the details.
 
 Full steps, requirements and the HTTPS note for the app: [docs/quick-start.md](docs/quick-start.md).
 
+### Desktop app (Linux)
+
+`desktop-app/` wraps the web app in a small PySide6 window (needs PySide6 with QtWebEngine). It has a
+tray icon, closes to the tray, keeps you logged in, and a second launch just raises the running window.
+
+```sh
+desktop-app/install.sh               # adds the "Scratch Pad" launcher and the scratchpad-desktop command
+desktop-app/install.sh --autostart   # also start it hidden in the tray at login
+```
+
+Add the launcher to your panel (in MATE: right-click the panel, *Add to Panel*, *Application
+Launcher*). `scratchpad-desktop --toggle` shows or hides the window, handy for a keyboard shortcut.
+It opens `https://dovgro.duckdns.org/scratchpad/` by default; point it at your own server with
+`--url`, `$SCRATCHPAD_URL`, or a one-line `~/.config/scratchpad-desktop/url`.
+
 ## Documentation
 
 | | |
@@ -64,6 +80,7 @@ Full steps, requirements and the HTTPS note for the app: [docs/quick-start.md](d
 ```
 web-app/       server (server/), web UI (static/), tests, install and backup tools (tools/)
 android-app/   the Android app and its build scripts
+desktop-app/   Linux desktop client (PySide6) and its installer
 docs/          documentation
 ```
 
