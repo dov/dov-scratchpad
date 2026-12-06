@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,7 +73,7 @@ private fun ListItem(marker: String, runs: List<Run>, linkColor: androidx.compos
     CompositionLocalProvider(LocalLayoutDirection provides dir) {
         Row(Modifier.fillMaxWidth()) {
             Text(marker, Modifier.widthIn(min = 22.dp), fontSize = 16.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface,
-                style = TextStyle(textDirection = TextDirection.Ltr))
+                style = TextStyle(textDirection = TextDirection.Ltr, textAlign = if (dir == LayoutDirection.Rtl) TextAlign.End else TextAlign.Start))
             Box(Modifier.weight(1f)) { Line(runs, linkColor, codeBg, onLongClick) }
         }
     }
