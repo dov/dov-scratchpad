@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Scratch Pad (com.dovgro.scratchpad): debug APK, signed release APK and signed
+# Builds Dov Scratchpad (com.dovgro.dovscratchpad): debug APK, signed release APK and signed
 # release bundle (.aab). Run with --help for usage.
 usage() {
     cat <<'EOF'
@@ -104,7 +104,7 @@ echo "Debug APK:   $DEBUG_APK"
 
 # Align and sign the release APK.
 UNSIGNED=$OUT/apk/release/app-release-unsigned.apk
-RELEASE_APK=$OUT/apk/release/ScratchPad-release.apk
+RELEASE_APK=$OUT/apk/release/DovScratchpad-release.apk
 ALIGNED=$OUT/apk/release/app-release-aligned.apk
 rm -f "$RELEASE_APK" "$RELEASE_APK.idsig" "$ALIGNED"
 "${BT}zipalign" -p 4 "$UNSIGNED" "$ALIGNED"
@@ -115,7 +115,7 @@ rm -f "$ALIGNED"
 echo "Release APK: $RELEASE_APK (signed)"
 
 # Sign the app bundle (Play takes .aab files signed with jarsigner).
-AAB=$OUT/bundle/release/ScratchPad-release.aab
+AAB=$OUT/bundle/release/DovScratchpad-release.aab
 cp $OUT/bundle/release/app-release.aab "$AAB"
 "$JARSIGNER" -keystore "$KEYSTORE" "${STOREPASS_ARGS[@]}" -sigalg SHA256withRSA \
     -digestalg SHA-256 "$AAB" "$KEY_ALIAS" >/dev/null
@@ -125,7 +125,7 @@ fi
 
 OUT=app/build/outputs
 DEBUG_APK=$OUT/apk/debug/app-debug.apk
-RELEASE_APK=$OUT/apk/release/ScratchPad-release.apk
+RELEASE_APK=$OUT/apk/release/DovScratchpad-release.apk
 # Install the debug build (or the release build with --release) if a device is connected.
 if [ -z "$SERIAL" ]; then
     DEVICES=$(adb devices 2>/dev/null | awk 'NR>1 && $2=="device" {print $1}')

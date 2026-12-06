@@ -1,5 +1,5 @@
 [Unit]
-Description=Scratch Pad backup snapshot
+Description=Dov Scratchpad backup snapshot
 
 [Service]
 Type=oneshot

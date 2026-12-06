@@ -1,6 +1,6 @@
 # Quick start
 
-Scratch Pad has three parts: the **server** (also serves the web app), the **Android app**, and the
+Dov Scratchpad has three parts: the **server** (also serves the web app), the **Android app**, and the
 **web app**. Set up the server first; the apps connect to it with its address and access token.
 There are no prebuilt APKs yet, so the Android app is built from source.
 

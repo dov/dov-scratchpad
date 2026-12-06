@@ -1,9 +1,9 @@
 #!/bin/bash
-# One-time setup of Scratch Pad on frogbox. Run it yourself with sudo:
+# One-time setup of Dov Scratchpad on frogbox. Run it yourself with sudo:
 #     sudo ~/scratchpad-sudo-setup.sh
 # It (1) lets user services keep running after you log out (loginctl linger), and
 # (2) adds an nginx location /scratchpad/ to the dovgro.duckdns.org site that proxies to the
-# Scratch Pad server on 127.0.0.1:3150. Safe to run more than once; rolls back if nginx -t fails.
+# Dov Scratchpad server on 127.0.0.1:3150. Safe to run more than once; rolls back if nginx -t fails.
 set -e
 [ "$(id -u)" = 0 ] || { echo "Run with sudo" >&2; exit 1; }
 USER_NAME=${SUDO_USER:-dov}
@@ -14,7 +14,7 @@ INCLUDE="include snippets/scratchpad.conf;"
 loginctl enable-linger "$USER_NAME"
 
 cat > "$SNIPPET" <<'NGINX'
-# Scratch Pad (managed by scratchpad-sudo-setup.sh)
+# Dov Scratchpad (managed by scratchpad-sudo-setup.sh)
 location = /scratchpad { return 301 /scratchpad/; }
 location /scratchpad/ {
     proxy_pass http://127.0.0.1:3150/;

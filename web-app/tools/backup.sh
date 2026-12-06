@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pulls a backup of a Scratch Pad server over ssh. Run it on the backup computer, e.g. from cron:
+# Pulls a backup of a Dov Scratchpad server over ssh. Run it on the backup computer, e.g. from cron:
 #     30 3 * * *  /path/to/backup.sh frogbox
 # Needs: ssh access to the server (key login), rsync, python3. Nothing else is installed on the
 # server beyond the snapshot timer that deploy.sh / the installer set up.

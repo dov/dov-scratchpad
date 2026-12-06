@@ -1,10 +1,10 @@
-# Scratch Pad
+# Dov Scratchpad
 
 A private "Saved Messages" for your own server: notes, links, photos, voice messages and files that
 sync between your phones and your desktop browser. Add a message on one device and it shows up on the
 others; delete it and it disappears everywhere.
 
-* **Android app** (Kotlin, Jetpack Compose) with a *Share to Scratch Pad* target
+* **Android app** (Kotlin, Jetpack Compose) with a *Share to Dov Scratchpad* target
 * **Web app**: a single static page with paste and drag-and-drop
 * **Linux desktop app** (PySide6, QtWebEngine): the web app in its own window with a tray icon and panel launcher
 * **Server**: one Python file, standard library only, SQLite + files on disk
@@ -33,7 +33,7 @@ others; delete it and it disappears everywhere.
 | | Android | Web |
 |---|---|---|
 | Notes, links, files | yes | yes |
-| Add from other apps | *Share to Scratch Pad* | paste and drag-and-drop |
+| Add from other apps | *Share to Dov Scratchpad* | paste and drag-and-drop |
 | Photos | camera, crop, resize | paste or attach |
 | Voice message, location | yes | |
 | Search, edit, delete | yes | yes |
@@ -55,14 +55,14 @@ Full steps, requirements and the HTTPS note for the app: [docs/quick-start.md](d
 tray icon, closes to the tray, keeps you logged in, and a second launch just raises the running window.
 
 ```sh
-desktop-app/install.sh               # adds the "Scratch Pad" launcher and the scratchpad-desktop command
+desktop-app/install.sh               # adds the "Dov Scratchpad" launcher and the dov-scratchpad-desktop command
 desktop-app/install.sh --autostart   # also start it hidden in the tray at login
 ```
 
 Add the launcher to your panel (in MATE: right-click the panel, *Add to Panel*, *Application
-Launcher*). `scratchpad-desktop --toggle` shows or hides the window, handy for a keyboard shortcut.
+Launcher*). `dov-scratchpad-desktop --toggle` shows or hides the window, handy for a keyboard shortcut.
 It opens `https://dovgro.duckdns.org/scratchpad/` by default; point it at your own server with
-`--url`, `$SCRATCHPAD_URL`, or a one-line `~/.config/scratchpad-desktop/url`.
+`--url`, `$DOV_SCRATCHPAD_URL`, or a one-line `~/.config/dov-scratchpad-desktop/url`.
 
 ## Documentation
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Creates the release signing setup for Scratch Pad: a new keystore with a random password, and a
+# Creates the release signing setup for Dov Scratchpad: a new keystore with a random password, and a
 # .env file in the project root holding that password (RELEASE_KS_PASS=...), which tools/build.sh reads.
 # It refuses to overwrite an existing keystore or .env: losing the key of a published app means it can
 # no longer be updated. Back up the keystore and .env somewhere safe after creating them!

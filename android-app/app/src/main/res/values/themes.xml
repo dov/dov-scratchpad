@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.ScratchPad" parent="android:Theme.Material.NoActionBar" />
+    <style name="Theme.DovScratchpad" parent="android:Theme.Material.NoActionBar" />
 </resources>

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scratch Pad server: a private "Saved Messages" store with sync.
+"""Dov Scratchpad server: a private "Saved Messages" store with sync.
 
 Standard library only. Stores item metadata in SQLite and file contents on disk
 (content-addressed by sha256). Serves the web UI from ../static and a JSON API.
@@ -283,7 +283,7 @@ def make_handler(store, token):
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
-        server_version = "ScratchPad/1"
+        server_version = "DovScratchpad/1"
 
         def log_message(self, fmt, *args):
             sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
@@ -598,7 +598,7 @@ def main():
     srv = make_server(data_dir, os.environ.get("SP_HOST", "127.0.0.1"),
                       int(os.environ.get("SP_PORT", "3150")), load_token(data_dir),
                       int(os.environ.get("SP_MAX_MB", "100")))
-    print("Scratch Pad listening on %s:%d, data in %s" % (*srv.server_address, data_dir),
+    print("Dov Scratchpad listening on %s:%d, data in %s" % (*srv.server_address, data_dir),
           file=sys.stderr)
     try:
         srv.serve_forever()

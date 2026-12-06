@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decrypts Scratch Pad 🔒 messages offline (for when the app is not at hand).
+"""Decrypts Dov Scratchpad 🔒 messages offline (for when the app is not at hand).
 
     sp-decrypt.py 'sp-enc1:...'             # the message text on the command line
     sp-decrypt.py < messages.txt            # or one message per line on stdin

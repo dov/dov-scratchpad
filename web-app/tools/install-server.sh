@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the Scratch Pad server on a fresh Ubuntu/Debian box: Python server as a hardened systemd
+# Installs the Dov Scratchpad server on a fresh Ubuntu/Debian box: Python server as a hardened systemd
 # service, nginx as the HTTPS front end, a Let's Encrypt certificate, and an hourly backup snapshot.
 #
 #   sudo ./scratchpad-install.sh --domain notes.example.org --email you@example.org
@@ -95,7 +95,7 @@ ReadWritePaths=$BASE
 UMask=0027"
 cat > /etc/systemd/system/$SVC.service <<EOF
 [Unit]
-Description=Scratch Pad server
+Description=Dov Scratchpad server
 After=network.target
 
 [Service]
@@ -114,7 +114,7 @@ WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/$SVC-snapshot.service <<EOF
 [Unit]
-Description=Scratch Pad backup snapshot
+Description=Dov Scratchpad backup snapshot
 After=$SVC.service
 
 [Service]
@@ -128,7 +128,7 @@ $HARDEN
 EOF
 cat > /etc/systemd/system/$SVC-snapshot.timer <<EOF
 [Unit]
-Description=Hourly Scratch Pad backup snapshot
+Description=Hourly Dov Scratchpad backup snapshot
 
 [Timer]
 OnBootSec=2min
@@ -149,7 +149,7 @@ if [ -f "$SITE" ]; then
     echo "keeping the existing $SITE (delete it and re-run to regenerate)"
 else
     cat > "$SITE" <<EOF
-# Scratch Pad (written by the installer; certbot adds the HTTPS parts)
+# Dov Scratchpad (written by the installer; certbot adds the HTTPS parts)
 server {
     listen 80;
     listen [::]:80;
@@ -213,7 +213,7 @@ fi
 
 cat <<EOF
 
-Scratch Pad is running.
+Dov Scratchpad is running.
   Address:       $URL
   Access token:  $TOKEN
   (paste both into the Android app's settings; the token is also in $BASE/data/token)

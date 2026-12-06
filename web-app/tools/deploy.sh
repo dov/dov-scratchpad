@@ -1,5 +1,5 @@
 #!/bin/bash
-# Deploys the Scratch Pad server and web UI to frogbox as a systemd *user* service.
+# Deploys the Dov Scratchpad server and web UI to frogbox as a systemd *user* service.
 # Usage: web-app/tools/deploy.sh [host]        (default host: frogbox)
 # Needs the one-time sudo setup first (frogbox-sudo-setup.sh).
 set -e

@@ -3,7 +3,7 @@
 | | Android | Web |
 |---|---|---|
 | Notes, links (clickable), files | yes | yes |
-| Add from other apps | *Share to Scratch Pad* (text, one or several files) | paste and drag-and-drop |
+| Add from other apps | *Share to Dov Scratchpad* (text, one or several files) | paste and drag-and-drop |
 | Photos | built-in camera (front or back), crop, Full / Medium / Low resolution | paste or attach |
 | Location | sends coordinates and a maps link | |
 | Edit | long press → *Edit…*: text, or a file's name and note | *edit* under a message (Ctrl+Enter saves) |

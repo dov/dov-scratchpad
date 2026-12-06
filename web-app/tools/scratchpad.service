@@ -1,5 +1,5 @@
 [Unit]
-Description=Scratch Pad server
+Description=Dov Scratchpad server
 
 [Service]
 ExecStart=/usr/bin/python3 %h/scratchpad/server/server.py

@@ -1,5 +1,5 @@
 [Unit]
-Description=Hourly Scratch Pad backup snapshot
+Description=Hourly Dov Scratchpad backup snapshot
 
 [Timer]
 OnBootSec=2min

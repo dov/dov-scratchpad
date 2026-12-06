@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes a consistent copy of the Scratch Pad data to an export directory, for backups.
+"""Writes a consistent copy of the Dov Scratchpad data to an export directory, for backups.
 
 Why: the live data directory is private to the server (mode 700) and its SQLite database is in WAL
 mode, so a plain rsync of it can catch a half-written state. A backup computer should pull the

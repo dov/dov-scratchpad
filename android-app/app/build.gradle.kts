@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.dovgro.scratchpad"
+    namespace = "com.dovgro.dovscratchpad"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.dovgro.scratchpad"
+        applicationId = "com.dovgro.dovscratchpad"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
