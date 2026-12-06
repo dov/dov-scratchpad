@@ -1,7 +1,67 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
-<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="108" y2="108"><stop offset="0" stop-color="#8E3FD6"/><stop offset="1" stop-color="#4553DC"/></linearGradient></defs>
-<rect width="108" height="108" rx="24" fill="url(#g)"/>
-<g transform="translate(54 54) scale(.9) translate(-54 -54)" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
-<path stroke-width="4.5" d="M34,28H78a10,10 0 0 1,10 10V62a10,10 0 0 1,-10 10H52L36,86V72H34A10,10 0 0 1,24 62V38A10,10 0 0 1,34 28Z"/>
-<path stroke-width="3.8" transform="translate(57 50) rotate(45)" d="M-4.5,-10H4.5V10L0,18L-4.5,10ZM-4.5,10H4.5M-4.5,-10V-14a4.5,4.5 0 0 1,9 0V-10"/>
-</g></svg>
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   viewBox="0 0 108 108"
+   version="1.1"
+   id="svg3"
+   sodipodi:docname="icon.svg"
+   inkscape:version="1.4.4 (dcaf3e7d9e, 2026-05-05)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview3"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:zoom="1.4409722"
+     inkscape:cx="437.89879"
+     inkscape:cy="189.45542"
+     inkscape:current-layer="svg3" />
+  <defs
+     id="defs2">
+    <linearGradient
+       id="g"
+       gradientUnits="userSpaceOnUse"
+       x1="0"
+       y1="0"
+       x2="108"
+       y2="108">
+      <stop
+         offset="0"
+         stop-color="#8E3FD6"
+         id="stop1" />
+      <stop
+         offset="1"
+         stop-color="#4553DC"
+         id="stop2" />
+    </linearGradient>
+  </defs>
+  <rect
+     width="108"
+     height="108"
+     rx="22"
+     fill="url(#g)"
+     id="rect2" />
+  <g
+     fill="none"
+     stroke="#fff"
+     stroke-width="8"
+     stroke-linecap="round"
+     stroke-linejoin="round"
+     id="g3">
+    <path
+       d="M24,14H84a14,14 0 0 1 14,14V64a14,14 0 0 1,-14,14H50L26,98V78H24A14,14 0 0 1,10,64V28A14,14 0 0 1,24,14Z"
+       id="path2" />
+  </g>
+  <path
+     id="rect3"
+     style="opacity:1;fill:#f9f9f9;stroke-width:0.944882;stroke-linecap:round;stroke-linejoin:round"
+     transform="rotate(-35.118093)"
+     d="m 10.247819,64.312759 35.640719,0.03031 c 2.215999,0.0019 4,1.784 4,4 l 0,6.833735 c 0,2.216 -1.784163,4.026931 -4,4 l -35.14949,-0.427201 c -2.2158366,-0.02693 -20.771011,-4.00709 -25.787047,-6.781336 3.973794,-2.412332 19.8348703,-7.660155 25.295818,-7.65551 z"
+     sodipodi:nodetypes="sssssscs" />
+</svg>
