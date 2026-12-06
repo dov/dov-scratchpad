@@ -31,6 +31,43 @@ ones that changed, so images do not reload or flicker when something new arrives
 Auth is `Authorization: Bearer <token>` or the `sp_token` cookie. Files are stored by their sha256
 and limited to 100 MB (`SP_MAX_MB`).
 
+## Encrypted messages
+
+Encryption happens in the clients; the server just stores the `text` field, which then looks like
+
+```
+sp-enc1:<base64( salt[16] | iv[12] | ciphertext + tag[16] )>
+```
+
+* key: PBKDF2-HMAC-SHA256 of the password (Unicode NFC, UTF-8), the salt, 200000 iterations, 32 bytes
+* cipher: AES-256-GCM, no additional data, 12-byte random IV per message, the 16-byte tag at the end of the ciphertext
+* each device uses one random salt for all its messages (so it derives one key, not one per message); the salt
+  travels inside the message, so a message can be decrypted from its own text and the password alone
+* a wrong password or damaged text fails the GCM check, and the client shows a locked placeholder
+* the clients decrypt for display and search only; the local database, the outbox and the server keep ciphertext
+
+### Encrypted files
+
+An encrypted image or document is an ordinary file item whose stored blob is
+
+```
+SPF1 | salt[16] | iv[12] | AES-256-GCM ciphertext + tag[16]        (same key derivation as above)
+```
+
+and whose item the server sees as `name: "encrypted"`, `mime: application/octet-stream`, `size` of the blob, `sha256`
+of the blob (so the server's hash check and dedup work as usual). The real details are in the item's `text`:
+`sp-encf1:<base64(sealed JSON {"name", "mime", "size", "note"?})>`. (A file whose `text` starts with `sp-enc1:` is an
+older kind: a plain file with an encrypted note.) The server needs no changes. Converting an existing file makes a new
+item (new id, same `created_at`) and deletes the old one, since the contents change.
+
+* Android: `ensureBlob` decrypts to `cache/plain/<sha>`, which is deleted on lock and at startup (as is `cache/exports`);
+  a concealed image is shown from a ~20 px shrunk copy, scaled up by the display.
+* Web: decrypted bytes live in memory; images become object URLs used only as `<img>` sources and are revoked on hide;
+  documents are downloaded as `application/octet-stream` and never opened as pages.
+* Offline: `sp-decrypt.py --file BLOB 'sp-encf1:...' [OUTDIR]` writes the original file under its real name.
+
+Code: `Crypto.kt` (Android), the "encryption" section of `index.html` (web), `web-app/tools/sp-decrypt.py` (offline).
+
 ## Storage
 
 `$SP_DATA/items.db` (SQLite, WAL mode), `$SP_DATA/blobs/<ab>/<sha256>` for file contents, and
@@ -48,7 +85,7 @@ web-app/
 android-app/
   app/src/main/java/com/dovgro/scratchpad/
     data/                 API client, SQLite, sync (Repo), background worker, search, Markdown,
-                          photo crop/resize (Photo, PhotoMath), location (Locator)
+                          photo crop/resize (Photo, PhotoMath), location (Locator), encryption (Crypto)
     ui/                   Compose screens: chat, bubbles, image viewer, camera and crop, voice, media
   tools/                  build.sh, create-env.sh (release signing)
 ```

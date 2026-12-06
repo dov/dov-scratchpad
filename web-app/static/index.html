@@ -83,6 +83,24 @@
   #viewer .stage img { position: absolute; left: 50%; top: 50%; max-width: 100%; max-height: 100%; transform: translate(-50%, -50%); -webkit-user-drag: none; }
   #viewer .nav { position: absolute; top: 50%; margin-top: -24px; width: 48px; height: 48px; border-radius: 50%; border: none; background: #0007; color: #fff; font-size: 30px; line-height: 1; cursor: pointer; }
   #viewer .nav:hover { background: #000b; }
+  .msg.locked .text, .msg .text.concealed { font-style: italic; color: var(--muted); }
+  .msg .text.concealed { cursor: pointer; }
+  .blurwrap { position: relative; width: min(320px, 100%); min-height: 90px; margin-bottom: 4px; border-radius: 8px; overflow: hidden; background: var(--bg); cursor: pointer; }
+  .blurwrap canvas { display: block; width: 100%; max-height: 360px; object-fit: cover; }
+  .blurlabel { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .blurlabel span { background: #0007; color: #fff; border-radius: 10px; padding: 3px 12px; font-size: 14px; }
+  .msg .file.concealed { cursor: pointer; font-style: italic; color: var(--muted); }
+  form#compose button.lock { background: none; color: var(--accent); font-size: 20px; opacity: .45; }
+  form#compose button.lock.on { opacity: 1; }
+  .msg .editor label.enc { font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  dialog#settings { border: 1px solid var(--line); border-radius: 12px; background: var(--bubble); color: var(--fg); width: min(400px, 92vw); }
+  dialog#settings::backdrop { background: #0008; }
+  dialog#settings h2 { margin: 0 0 8px; font-size: 18px; }
+  dialog#settings input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--bg); color: var(--fg); }
+  dialog#settings p { font-size: 13px; color: var(--muted); margin: 6px 0 12px; }
+  dialog#settings .row { display: flex; gap: 8px; justify-content: flex-end; }
+  dialog#settings button { font: inherit; padding: 4px 14px; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--fg); cursor: pointer; }
+  dialog#settings button.save { background: var(--accent); border-color: var(--accent); color: #fff; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -98,6 +116,7 @@
   <h1>Scratch Pad</h1>
   <input type="search" id="search" dir="auto" placeholder="Search" autocomplete="off" aria-label="Search messages">
   <span class="status" id="status">connecting…</span>
+  <button id="settingsBtn" title="Encryption password">🔑</button>
   <button id="logout" title="Sign out">Sign out</button>
 </header>
 <div id="list" hidden></div>
@@ -105,6 +124,7 @@
   <button type="button" class="attach" id="attach" title="Attach files">📎</button>
   <input type="file" id="files" multiple hidden>
   <textarea id="input" dir="auto" rows="1" placeholder="Write a note, paste or drop a file…"></textarea>
+  <button type="button" class="lock" id="lock" title="Encrypt the next message" aria-pressed="false">🔓</button>
   <button type="submit" title="Send">➤</button>
 </form>
 <div id="viewer" hidden role="dialog" aria-label="Image viewer">
@@ -122,6 +142,14 @@
     <button type="button" class="nav" id="vnext" style="right: 12px" aria-label="Next image">›</button>
   </div>
 </div>
+<dialog id="settings">
+  <form method="dialog" id="settingsForm">
+    <h2>Encryption password</h2>
+    <input id="encPw" type="password" autocomplete="off" placeholder="Password" aria-label="Encryption password">
+    <p>Used for 🔒 messages, on every device. It stays in this browser. If it is lost or changed, messages encrypted with the old one cannot be read.</p>
+    <div class="row"><button type="button" id="settingsCancel">Cancel</button><button type="submit" class="save">Save</button></div>
+  </form>
+</dialog>
 <div id="drop">Drop files to save</div>
 
 <script>
@@ -137,7 +165,8 @@ let query = '';
 const fold = t => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 function matches(it, words) {
   if (!words.length) return true;
-  const hay = fold((it.text || '') + ' ' + (it.name || ''));
+  const v = view(it);
+  const hay = fold((v.text || '') + ' ' + (v.name || ''));
   return words.every(w => hay.includes(w));
 }
 
@@ -152,6 +181,149 @@ function uuid() {
   return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
 }
 function setStatus(s) { $('status').textContent = s; }
+
+// ---------------------------------------------------------------- encryption
+// Format (see docs/architecture.md): 'sp-enc1:' + base64( salt[16] | iv[12] | AES-256-GCM ciphertext+tag ),
+// key = PBKDF2-HMAC-SHA256(NFC(password) as UTF-8, salt, 200000 iterations, 32 bytes).
+// The server only ever stores this text; the decrypted text lives in memory only.
+const ENC = 'sp-enc1:', FENC = 'sp-encf1:', MAGIC = [0x53, 0x50, 0x46, 0x31] /* 'SPF1' */, ITER = 200000, ENC_MAX = 32 * 1024 * 1024;
+const crypt = { pw: localStorage.getItem('enc_password') || '', keys: new Map(), plain: new Map(), mine: null, gen: 0 };
+const isEnc = t => typeof t === 'string' && t.startsWith(ENC);       // an encrypted message, or the encrypted note of a file
+const isEncF = t => typeof t === 'string' && t.startsWith(FENC);     // an encrypted file: its details (name, type, size, note) as JSON
+const b64 = u8 => btoa(String.fromCharCode(...u8));
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+let mySalt = localStorage.getItem('enc_salt');
+if (!mySalt) { mySalt = b64(crypto.getRandomValues(new Uint8Array(16))); localStorage.setItem('enc_salt', mySalt); }
+async function deriveKey(salt) {      // keys are cached per salt: a device derives one key, not one per message
+  const id = b64(salt);
+  if (!crypt.keys.has(id)) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(crypt.pw.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+    crypt.keys.set(id, crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ITER }, base,
+      { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']));
+  }
+  return crypt.keys.get(id);
+}
+async function seal(bytes) {          // salt | iv | ciphertext + tag
+  if (!crypt.pw) throw new Error('no password');
+  const salt = unb64(mySalt), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await deriveKey(salt), bytes));
+  const out = new Uint8Array(28 + ct.length); out.set(salt); out.set(iv, 16); out.set(ct, 28);
+  return out;
+}
+async function encryptText(text, prefix = ENC) {
+  const stored = prefix + b64(await seal(new TextEncoder().encode(text)));
+  crypt.plain.set(stored, text);
+  return stored;
+}
+async function encryptBytes(bytes) {  // a file's contents: 'SPF1' + salt | iv | ciphertext + tag
+  const sealed = await seal(bytes);
+  const out = new Uint8Array(4 + sealed.length); out.set(MAGIC); out.set(sealed, 4);
+  return out;
+}
+async function decryptBytes(blob) {   // null when the password is wrong or this is not an encrypted file
+  if (!crypt.pw || blob.length < 4 + 28 + 16 || MAGIC.some((x, i) => blob[i] !== x)) return null;
+  try {
+    const raw = blob.subarray(4);
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(16, 28) }, await deriveKey(raw.slice(0, 16)), raw.slice(28)));
+  } catch (e) { return null; }
+}
+async function decryptStored(stored) {   // the text, or null when there is no password, it is wrong, or the text is damaged
+  if (!crypt.pw) return null;
+  try {
+    const raw = unb64(stored.slice(stored.indexOf(':') + 1).trim());
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(16, 28) }, await deriveKey(raw.slice(0, 16)), raw.slice(28));
+    return new TextDecoder().decode(pt);
+  } catch (e) { return null; }
+}
+// Decrypts what is not yet in the cache; true when anything changed. A password change during the work discards it.
+async function decryptAll() {
+  const gen = crypt.gen;
+  let changed = false;
+  for (const it of items.values()) {
+    if (!(isEnc(it.text) || (it.kind === 'file' && isEncF(it.text))) || crypt.plain.has(it.text)) continue;
+    const t = await decryptStored(it.text);
+    if (gen !== crypt.gen) return true;
+    crypt.plain.set(it.text, t); changed = true;
+  }
+  return changed;
+}
+// What the page shows for an item: { text, encrypted, locked }.
+// Encrypted messages show a placeholder until revealed, and are hidden again when the page is hidden.
+const revealed = new Set();
+document.addEventListener('visibilitychange', () => { if (document.hidden && (revealed.size || plainBytes.size)) { revealed.clear(); wipePlain(); render(); } });
+function view(it) {
+  if (it.kind === 'file' && isEncF(it.text)) {     // the server's name and type are dummies; the real ones are inside
+    const j = crypt.plain.get(it.text);
+    let m = null;
+    if (j != null) { try { m = JSON.parse(j); } catch (e) { m = null; } }
+    const base = { encrypted: true, fileEnc: true, id: it.id };
+    if (!m) return { ...base, text: null, name: 'encrypted file', mime: 'application/octet-stream', size: it.size, locked: true, concealed: false, loading: j === undefined && !!crypt.pw };
+    const shown = revealed.has(it.id);
+    return { ...base, text: shown ? (m.note || null) : null, name: shown ? (m.name || 'file') : '«encrypted»', mime: m.mime || 'application/octet-stream',
+             size: m.size ?? it.size, locked: false, concealed: !shown };
+  }
+  if (!isEnc(it.text)) return { text: it.text, name: it.name, mime: it.mime, size: it.size, encrypted: false, locked: false, concealed: false };
+  const t = crypt.plain.get(it.text);
+  const shown = revealed.has(it.id);
+  return { text: shown ? (t ?? null) : null, name: it.name, mime: it.mime, size: it.size, encrypted: true, locked: t == null, concealed: t != null && !shown,
+           loading: t === undefined && !!crypt.pw };
+}
+// Decrypted files live in memory only: object URLs are made for <img> use (never opened as pages) and revoked on hide.
+const plainBytes = new Map();      // sha -> Promise<Uint8Array>
+const objectUrls = new Map();      // sha -> Promise<url>
+function wipePlain() {
+  for (const p of objectUrls.values()) p.then(u => URL.revokeObjectURL(u), () => {});
+  plainBytes.clear(); objectUrls.clear();
+}
+async function fileBytes(it) {     // the file's real contents (decrypting if needed)
+  if (!it.sha256) throw new Error('not uploaded yet');
+  if (!plainBytes.has(it.sha256)) plainBytes.set(it.sha256, (async () => {
+    const r = await api('blobs/' + it.sha256);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const raw = new Uint8Array(await r.arrayBuffer());
+    if (!isEncF(it.text)) return raw;
+    const pt = await decryptBytes(raw);
+    if (!pt) throw new Error('cannot decrypt');
+    return pt;
+  })().catch(e => { plainBytes.delete(it.sha256); throw e; }));
+  return plainBytes.get(it.sha256);
+}
+// Where an image can be shown (only ever as an <img> source).
+function imageSrc(it) {
+  if (!isEncF(it.text)) return Promise.resolve('api/blobs/' + it.sha256);
+  if (!objectUrls.has(it.sha256)) objectUrls.set(it.sha256, fileBytes(it).then(b => URL.createObjectURL(new Blob([b], { type: view(it).mime }))));
+  return objectUrls.get(it.sha256);
+}
+// A blurred stand-in for a concealed image: shrunk to about 20 px and scaled up by the page, so the real picture is never shown.
+async function blurredCanvas(it) {
+  const bmp = await createImageBitmap(new Blob([await fileBytes(it)], { type: view(it).mime }));
+  const k = 20 / Math.max(bmp.width, bmp.height);
+  const c = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(bmp.width * k)), height: Math.max(1, Math.round(bmp.height * k)) });
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  return c;
+}
+let lockOn = false;
+function setLock(on) {
+  lockOn = on;
+  $('lock').textContent = on ? '🔒' : '🔓'; $('lock').classList.toggle('on', on); $('lock').setAttribute('aria-pressed', on);
+}
+$('lock').onclick = () => {
+  if (!lockOn && !crypt.pw) { setStatus('set an encryption password first (🔑)'); return openSettings(); }
+  setLock(!lockOn);
+};
+function openSettings() { $('encPw').value = crypt.pw; $('settings').showModal(); $('encPw').focus(); }
+$('settingsBtn').onclick = openSettings;
+$('settingsCancel').onclick = () => $('settings').close();
+$('settingsForm').onsubmit = async () => {
+  const pw = $('encPw').value;
+  if (pw === crypt.pw) return;
+  crypt.pw = pw; crypt.keys.clear(); crypt.plain.clear(); crypt.gen++; wipePlain();
+  if (pw) localStorage.setItem('enc_password', pw); else localStorage.removeItem('enc_password');
+  if (!pw) setLock(false);
+  render();                                // locked cards at once, then decrypted ones
+  if (await decryptAll()) render();
+};
 
 // ---------------------------------------------------------------- login
 function showLogin(msg) {
@@ -199,6 +371,7 @@ async function sync() {
         since = d.seq; more = d.more;
         localStorage.setItem('since', since);
       }
+      await decryptAll();
       render();
       setStatus('synced');
     } while (again);
@@ -235,6 +408,10 @@ function addPending(it) { items.set(it.id, { ...it, pending: true }); render(); 
 function fail(id, msg) { items.delete(id); render(); setStatus(msg); }
 
 async function sendText(text) {
+  if (lockOn) {
+    if (!crypt.pw) return setStatus('set an encryption password first (🔑)');
+    text = await encryptText(text);
+  }
   const it = { id: uuid(), kind: 'text', text, created_at: Date.now() };
   addPending(it);
   const r = await api('items', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(it) });
@@ -242,8 +419,41 @@ async function sendText(text) {
   if (!r.ok) return fail(it.id, 'send failed');
   items.set(it.id, await r.json()); render(); sync();   // swap pending -> saved in place
 }
+function encryptRefusal(mime, size) {      // why a file cannot be sent encrypted now, or null
+  if (!crypt.pw) return 'set an encryption password first (🔑)';
+  if (/^(audio|video)\//.test(mime)) return 'voice, audio and video cannot be encrypted yet: turn off 🔒 to send this';
+  if (size > ENC_MAX) return 'encrypted files can be at most 32 MB for now';
+  return null;
+}
+// Uploads bytes and posts the item that points to them; the item's other fields are in [it].
+async function uploadAndPost(it, bytes) {
+  const blob = new Blob([bytes]);
+  const sha = await sha256(blob);
+  let r = sha ? await api('blobs/' + sha, { method: 'PUT', body: blob }) : await api('blobs', { method: 'POST', body: blob });
+  if (r.status === 401) { showLogin(); return false; }
+  if (!r.ok) { fail(it.id, 'upload failed'); return false; }
+  r = await api('items', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...it, sha256: (await r.json()).sha256 }) });
+  if (!r.ok) { fail(it.id, 'send failed'); return false; }
+  items.set(it.id, await r.json()); render(); sync();
+  return true;
+}
+// The item for an encrypted file: dummy name and type for the server, the real details encrypted in the text.
+async function encryptedFileItem(id, bytes, name, mime, note, created_at) {
+  const meta = { name, mime, size: bytes.length, ...(note ? { note } : {}) };
+  const blob = await encryptBytes(bytes);
+  return [{ id, kind: 'file', name: 'encrypted', mime: 'application/octet-stream', size: blob.length, created_at,
+            text: await encryptText(JSON.stringify(meta), FENC) }, blob];
+}
+async function sendEncryptedFile(file) {
+  const why = encryptRefusal(file.type || '', file.size);
+  if (why) return setStatus(why);
+  const [it, blob] = await encryptedFileItem(uuid(), new Uint8Array(await file.arrayBuffer()), file.name || 'file', file.type || 'application/octet-stream', '', Date.now());
+  addPending(it);
+  await uploadAndPost(it, blob);
+}
 async function sendFile(file) {
   if (file.size > MAX_BYTES) return setStatus(file.name + ' is too large (max 100 MB)');
+  if (lockOn) return sendEncryptedFile(file);
   const it = { id: uuid(), kind: 'file', name: file.name || 'file', mime: file.type || 'application/octet-stream',
                size: file.size, created_at: Date.now() };
   addPending(it);
@@ -264,8 +474,24 @@ function stamp(ms) {
   const d = new Date(ms);
   return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
 }
-async function saveEdit(it, text, name) {
+async function saveEdit(it, text, name, encrypt) {
   text = text.trim();
+  const cur = view(it);
+  if (cur.locked || cur.concealed) return setStatus('reveal this message first to edit it');
+  if (encrypt && text && !crypt.pw) return setStatus('set an encryption password first (🔑)');
+  if (it.kind === 'file' && isEncF(it.text)) {       // an encrypted file: name and note live in its encrypted details
+    const m = JSON.parse(crypt.plain.get(it.text));
+    let n = (name || '').trim().replace(/[\\/]/g, '_') || m.name;
+    const ext = (m.name || '').includes('.') ? m.name.slice(m.name.lastIndexOf('.')) : '';
+    if (ext && !n.includes('.')) n += ext;
+    if (n === m.name && text === (m.note || '')) { editing.delete(it.id); return render(); }
+    m.name = n; if (text) m.note = text; else delete m.note;
+    const r = await api('items/' + it.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: await encryptText(JSON.stringify(m), FENC), edited_at: Date.now() }) });
+    if (!r.ok) return setStatus('could not save the edit');
+    items.set(it.id, await r.json()); editing.delete(it.id); render(); sync();
+    return;
+  }
   const body = { text, edited_at: Date.now() };
   if (it.kind === 'file') {
     let n = (name || '').trim().replace(/[\\/]/g, '_') || it.name;
@@ -273,18 +499,21 @@ async function saveEdit(it, text, name) {
     if (ext && !n.includes('.')) n += ext;                    // keep the extension
     body.name = n;
   } else if (!text) return setStatus('a message cannot be empty');
-  if (text === (it.text || '') && (it.kind !== 'file' || body.name === it.name)) { editing.delete(it.id); return render(); }
+  if (text === (cur.text || '') && !!encrypt === cur.encrypted && (it.kind !== 'file' || body.name === it.name)) { editing.delete(it.id); return render(); }
+  if (encrypt && text) { body.text = await encryptText(text); if (!cur.encrypted) revealed.delete(it.id); }   // newly encrypted: hide it at once
   const r = await api('items/' + it.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (r.status === 404) { items.delete(it.id); editing.delete(it.id); return render(); }
   if (!r.ok) return setStatus('could not save the edit');
   items.set(it.id, await r.json()); editing.delete(it.id); render(); sync();
 }
 function editor(it) {
-  const name = it.kind === 'file' ? el('input', { value: it.name || '', dir: 'auto', placeholder: 'Name' }) : null;
-  const ta = el('textarea', { value: it.text || '', dir: 'auto', rows: Math.min(10, Math.max(2, (it.text || '').split('\n').length)),
+  const cur = view(it);
+  const name = it.kind === 'file' ? el('input', { value: cur.name || '', dir: 'auto', placeholder: 'Name' }) : null;
+  const encBox = el('input', { type: 'checkbox', checked: cur.encrypted });
+  const ta = el('textarea', { value: cur.text || '', dir: 'auto', rows: Math.min(10, Math.max(2, (cur.text || '').split('\n').length)),
     placeholder: it.kind === 'file' ? 'Note (searchable)' : '' });
   const done = () => { editing.delete(it.id); render(); };
-  const save = () => saveEdit(it, ta.value, name && name.value);
+  const save = () => saveEdit(it, ta.value, name && name.value, encBox.checked);
   const onkey = e => {
     if (e.key === 'Escape') { e.stopPropagation(); done(); }
     else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
@@ -292,8 +521,28 @@ function editor(it) {
   ta.onkeydown = onkey; if (name) name.onkeydown = onkey;
   setTimeout(() => ta.focus(), 0);
   return el('div', { className: 'editor' }, ...(name ? [name] : []), ta,
+    ...(it.kind === 'file' ? [] : [el('label', { className: 'enc' }, encBox, 'Encrypt 🔒')]),
     el('div', { className: 'row' }, el('button', { type: 'button', textContent: 'Cancel', onclick: done }),
       el('button', { type: 'button', className: 'save', textContent: 'Save', onclick: save })));
+}
+// Encrypts an existing file, or stores it unencrypted: the contents change, so this posts a new message with the same date
+// and deletes the old one.
+async function reencodeFile(it, enc) {
+  const v = view(it);
+  if (v.locked || it.pending) return;
+  let name, mime, note;
+  if (isEncF(it.text)) { const m = JSON.parse(crypt.plain.get(it.text)); name = m.name; mime = m.mime; note = m.note || ''; }
+  else { name = it.name; mime = it.mime; note = isEnc(it.text) ? (crypt.plain.get(it.text) ?? '') : (it.text || ''); }
+  if (enc) { const why = encryptRefusal(mime, it.size); if (why) return setStatus(why); }
+  let bytes;
+  try { bytes = await fileBytes(it); } catch (e) { return setStatus('could not read the file'); }
+  let nit, payload;
+  if (enc) [nit, payload] = await encryptedFileItem(uuid(), bytes, name, mime, note, it.created_at);
+  else { nit = { id: uuid(), kind: 'file', name, mime, size: bytes.length, created_at: it.created_at, ...(note ? { text: note } : {}) }; payload = bytes; }
+  addPending(nit);
+  if (!(await uploadAndPost(nit, payload))) return;
+  await api('items/' + it.id, { method: 'DELETE' });
+  items.delete(it.id); revealed.delete(it.id); wipePlain(); render(); sync();
 }
 async function deleteItem(id) {
   if (!confirm('Delete this message?')) return;
@@ -510,9 +759,16 @@ async function copyImage(it, url) {
     if (!navigator.clipboard || !window.ClipboardItem) throw new Error('unsupported');
     let blob = await (await fetch(url, { credentials: 'same-origin' })).blob();
     if (blob.type !== 'image/png') {       // browsers only accept PNG on the clipboard: convert
-      const bmp = await createImageBitmap(blob);
-      const c = Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
-      c.getContext('2d').drawImage(bmp, 0, 0);
+      let bmp, w, h;
+      if (blob.type === 'image/svg+xml') {  // createImageBitmap rejects SVG; rasterise via <img>, at least 1024 px wide
+        const u = URL.createObjectURL(blob);
+        try { bmp = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = u; }); }
+        finally { URL.revokeObjectURL(u); }
+        const nw = bmp.naturalWidth || 1024, nh = bmp.naturalHeight || 1024, k = Math.max(1, 1024 / nw);
+        w = Math.round(nw * k); h = Math.round(nh * k);
+      } else { bmp = await createImageBitmap(blob); w = bmp.width; h = bmp.height; }
+      const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+      c.getContext('2d').drawImage(bmp, 0, 0, w, h);
       blob = await new Promise(res => c.toBlob(res, 'image/png'));
     }
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
@@ -522,17 +778,17 @@ async function copyImage(it, url) {
   }
 }
 function downloadImage(it, url) {
-  const a = el('a', { href: url, download: it.name || 'image' });
+  const a = el('a', { href: url, download: view(it).name || 'image' });
   document.body.append(a); a.click(); a.remove();
 }
-function imageMenu(it, url) {
+function imageMenu(it) {
   const popup = el('div', { className: 'popup', hidden: true, role: 'menu' });
   const btn = el('button', { type: 'button', textContent: 'Image ▾', title: 'Image actions' });
   btn.setAttribute('aria-haspopup', 'menu'); btn.setAttribute('aria-expanded', 'false');
   const item = (label, fn, cls = '') => popup.append(el('button', { type: 'button', role: 'menuitem', className: cls, textContent: label,
     onclick: e => { e.stopPropagation(); closePopup(); fn(); } }));
-  item('Copy', () => copyImage(it, url));
-  item('Download', () => downloadImage(it, url));
+  item('Copy', async () => copyImage(it, await imageSrc(it)));
+  item('Download', async () => downloadImage(it, await imageSrc(it)));
   item('Delete', () => deleteItem(it.id), 'danger');
   btn.onclick = e => {
     e.stopPropagation();
@@ -545,37 +801,78 @@ function imageMenu(it, url) {
 
 function renderItem(it) {
   const isImage = isImageItem(it);
-  const box = el('div', { className: 'msg' + (it.pending ? ' pending' : '') });
+  const v = view(it);
+  const box = el('div', { className: 'msg' + (it.pending ? ' pending' : '') + (v.locked ? ' locked' : '') });
   if (it.kind === 'file') {
+    const t = v.mime || '';
     const url = it.pending ? null : 'api/blobs/' + it.sha256;
-    const t = it.mime || '';
-    if (url && t.startsWith('image/') && t !== 'image/svg+xml') {
-      box.append(imageMenu(it, url));
-      box.append(el('a', { href: url, target: '_blank', onclick: e => {
-        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;   // let "open in new tab" still work
-        e.preventDefault(); openViewer(it.id);
-      } }, el('img', { src: url, loading: 'lazy', alt: it.name })));
-    }
-    else if (url && t.startsWith('video/')) box.append(el('video', { src: url, controls: true, preload: 'metadata' }));
-    else if (url && t.startsWith('audio/')) box.append(el('audio', { src: url, controls: true }));
-    if (!(url && (t.startsWith('image/') && t !== 'image/svg+xml'))) {
-      const a = url ? el('a', { href: url, download: it.name, textContent: it.name }) : el('span', { textContent: it.name });
-      box.append(el('div', { className: 'file' }, '📄 ', a));
+    if (v.fileEnc) {                                  // encrypted contents: never linked directly, only decrypted in memory
+      const reveal = () => { revealed.add(it.id); render(); };
+      if (it.pending) box.append(el('div', { className: 'file' }, '🔒 ', el('span', { textContent: '«encrypted file»' })));
+      else if (v.locked) box.append(el('div', { className: 'file concealed' }, '🔒 ',
+        el('span', { textContent: v.name + (v.loading ? '' : crypt.pw ? ' (wrong password?)' : ' (set the encryption password with 🔑)') })));
+      else if (v.concealed) {
+        if (t.startsWith('image/')) {
+          const wrap = el('div', { className: 'blurwrap', onclick: reveal }, el('div', { className: 'blurlabel' }, el('span', { textContent: '🔒 click to reveal' })));
+          blurredCanvas(it).then(c => wrap.prepend(c), () => {});
+          box.append(wrap);
+        } else box.append(el('div', { className: 'file concealed', onclick: reveal }, '🔒 ', el('span', { textContent: '«encrypted file» (click to reveal)' })));
+      } else if (t.startsWith('image/')) {
+        const img = el('img', { alt: v.name });
+        imageSrc(it).then(u => { img.src = u; }, () => { img.alt = 'cannot decrypt'; });
+        box.append(imageMenu(it));
+        box.append(el('a', { onclick: e => { e.preventDefault(); openViewer(it.id); } }, img));   // no href: nothing to open as a page
+      } else {
+        const a = el('a', { href: '#', textContent: v.name, onclick: async e => {
+          e.preventDefault();
+          try {                                           // a download of opaque bytes, never opened as a page
+            const u = URL.createObjectURL(new Blob([await fileBytes(it)], { type: 'application/octet-stream' }));
+            const d = el('a', { href: u, download: v.name }); document.body.append(d); d.click(); d.remove();
+            setTimeout(() => URL.revokeObjectURL(u), 10000);
+          } catch (err) { setStatus('cannot decrypt the file'); }
+        } });
+        box.append(el('div', { className: 'file' }, '📄 ', a));
+      }
+    } else {
+      if (url && t.startsWith('image/')) {
+        box.append(imageMenu(it));
+        box.append(el('a', { href: url, target: '_blank', onclick: e => {
+          if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;   // let "open in new tab" still work
+          e.preventDefault(); openViewer(it.id);
+        } }, el('img', { src: url, loading: 'lazy', alt: it.name })));
+      }
+      else if (url && t.startsWith('video/')) box.append(el('video', { src: url, controls: true, preload: 'metadata' }));
+      else if (url && t.startsWith('audio/')) box.append(el('audio', { src: url, controls: true }));
+      if (!(url && t.startsWith('image/'))) {
+        const a = url ? el('a', { href: url, download: it.name, textContent: it.name }) : el('span', { textContent: it.name });
+        box.append(el('div', { className: 'file' }, '📄 ', a));
+      }
     }
   }
-  if (editing.has(it.id)) box.append(editor(it));
-  else if (it.text) {
+  if (editing.has(it.id) && !v.locked && !v.concealed) box.append(editor(it));
+  else if (v.concealed) box.append(el('div', { className: 'text concealed', textContent: '🔒 «encrypted» (click to reveal)',
+    onclick: () => { revealed.add(it.id); render(); } }));
+  else if (v.locked && !v.fileEnc) box.append(el('div', { className: 'text', textContent: v.loading ? '🔒 …' :
+    '🔒 «encrypted»' + (crypt.pw ? ' (wrong password?)' : ' (set the encryption password with 🔑)') }));
+  else if (v.text) {
     // Each line, header and list item gets its own base direction from its first strong character.
-    box.append(mdRender(it.text));
+    box.append(mdRender(v.text));
   }
   if (it.edited_at && !editing.has(it.id)) box.append(el('div', { className: 'edited', textContent: 'edited at ' + stamp(it.edited_at) }));
   const meta = el('div', { className: 'meta' });
+  if (v.encrypted && !v.locked) meta.append('🔒');
   meta.append(new Date(it.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-  if (it.kind === 'file') meta.append(human(it.size));
+  if (it.kind === 'file') meta.append(human(v.size));
   if (it.pending) meta.append('sending…');
   else {
-    if (it.text) meta.append(el('button', { textContent: 'copy', onclick: () => copyText(it.text) }));
-    if (!editing.has(it.id)) meta.append(el('button', { className: 'edit', textContent: 'edit', onclick: () => { editing.add(it.id); render(); } }));
+    if (v.text) meta.append(el('button', { textContent: 'copy', onclick: () => copyText(v.text) }));
+    if (v.encrypted && !v.locked && !v.concealed) meta.append(el('button', { textContent: 'hide 🔒', onclick: () => { revealed.delete(it.id); wipePlain(); render(); } }));
+    if (it.kind === 'file' && !v.locked && !editing.has(it.id) && !/^(audio|video)\//.test(v.mime || '')) meta.append(el('button', {
+      textContent: v.fileEnc ? 'remove encryption' : 'encrypt 🔒', title: v.fileEnc ? 'Store this file unencrypted' : 'Encrypt this file',
+      onclick: () => reencodeFile(it, !v.fileEnc) }));
+    if (it.kind !== 'file' && v.text && !v.locked && !editing.has(it.id)) meta.append(el('button', { textContent: v.encrypted ? 'remove encryption' : 'encrypt 🔒',
+      title: v.encrypted ? 'Store this message as plain text' : 'Encrypt this message', onclick: () => saveEdit(it, v.text, it.name, !v.encrypted) }));
+    if (!editing.has(it.id) && !v.locked && !v.concealed) meta.append(el('button', { className: 'edit', textContent: 'edit', onclick: () => { editing.add(it.id); render(); } }));
     if (!isImage) meta.append(el('button', { textContent: 'delete', onclick: () => deleteItem(it.id) }));   // images have it in their menu
   }
   box.append(meta);
@@ -585,7 +882,8 @@ function renderItem(it) {
 // so images do not reload and nothing flickers when a new message arrives.
 const nodes = new Map();           // key -> { sig, el }
 function isImageItem(it) {
-  return it.kind === 'file' && !it.pending && (it.mime || '').startsWith('image/') && it.mime !== 'image/svg+xml';
+  const v = view(it);
+  return it.kind === 'file' && !it.pending && (v.mime || '').startsWith('image/') && !v.concealed && !v.locked;
 }
 function visibleItems() {
   const words = fold(query).split(/\s+/).filter(Boolean);
@@ -602,7 +900,7 @@ function render() {
   for (const it of sorted) {
     const d = new Date(it.created_at).toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
     if (d !== day) { want.push({ key: 'day:' + d, sig: '', make: () => el('div', { className: 'day', textContent: d }) }); day = d; }
-    want.push({ key: 'm:' + it.id, sig: (it.pending ? 'pending' : 'saved') + ':' + (it.edited_at || '') + (editing.has(it.id) ? ':edit' : ''), make: () => renderItem(it) });
+    want.push({ key: 'm:' + it.id, sig: (it.pending ? 'pending' : 'saved') + ':' + (it.edited_at || '') + (editing.has(it.id) ? ':edit' : '') + (revealed.has(it.id) ? ':rev' : '') + ((isEnc(it.text) || isEncF(it.text)) ? ':' + crypt.gen + (crypt.plain.has(it.text) ? (crypt.plain.get(it.text) == null ? 'x' : 'd') : 'p') : ''), make: () => renderItem(it) });
   }
   const keep = new Set();
   let ref = list.firstChild;       // the next existing child, in document order
@@ -635,13 +933,14 @@ function resetT() { V.s = 1; V.x = V.y = 0; applyT(); }
 function showAt(i) {
   V.i = i;
   const it = V.list[i];
-  vimg.src = 'api/blobs/' + it.sha256;
-  $('vname').textContent = it.name || '';
+  vimg.removeAttribute('src');
+  imageSrc(it).then(u => { if (V.list[V.i] && V.list[V.i].id === it.id) vimg.src = u; }, () => {});
+  $('vname').textContent = view(it).name || '';
   $('vcount').textContent = (i + 1) + ' / ' + V.list.length;
   $('vprev').hidden = i === 0;
   $('vnext').hidden = i === V.list.length - 1;
   resetT();
-  for (const n of [V.list[i - 1], V.list[i + 1]]) if (n) new Image().src = 'api/blobs/' + n.sha256;   // warm the cache
+  for (const n of [V.list[i - 1], V.list[i + 1]]) if (n && !isEncF(n.text)) new Image().src = 'api/blobs/' + n.sha256;   // warm the cache
 }
 function openViewer(id) {
   V.list = visibleItems().filter(isImageItem);
@@ -718,8 +1017,8 @@ vstage.addEventListener('pointercancel', endPointer);
 $('vprev').onclick = () => step(-1);
 $('vnext').onclick = () => step(1);
 $('vclose').onclick = closeViewer;
-$('vcopy').onclick = () => { const it = V.list[V.i]; if (it) copyImage(it, 'api/blobs/' + it.sha256); };
-$('vdl').onclick = () => { const it = V.list[V.i]; if (it) downloadImage(it, 'api/blobs/' + it.sha256); };
+$('vcopy').onclick = async () => { const it = V.list[V.i]; if (it) copyImage(it, await imageSrc(it)); };
+$('vdl').onclick = async () => { const it = V.list[V.i]; if (it) downloadImage(it, await imageSrc(it)); };
 $('vdel').onclick = async () => {
   const it = V.list[V.i];
   if (!it) return;

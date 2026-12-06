@@ -492,14 +492,15 @@ def make_handler(store, token):
                     status = 206
             safe_mime = mime if re.match(r"^[\w.+-]+/[\w.+-]+$", mime) else "application/octet-stream"
             inline = safe_mime.split("/")[0] in ("image", "video", "audio") or safe_mime == "application/pdf"
-            if safe_mime == "image/svg+xml":
-                inline = False  # never render user SVG inline
+            is_svg = safe_mime == "image/svg+xml"
             disp = "inline" if inline else "attachment"
             self.send_response(status)
             self.send_header("Content-Type", safe_mime)
             self.send_header("Content-Length", str(end - start + 1))
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if is_svg:   # shown as an <img> (no scripts run there); opened directly it is sandboxed and inert
+                self.send_header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
             self.send_header("Cache-Control", "private, max-age=31536000, immutable")
             self.send_header("Content-Disposition", "%s; filename*=UTF-8''%s"
                              % (disp, urllib.parse.quote(name)))

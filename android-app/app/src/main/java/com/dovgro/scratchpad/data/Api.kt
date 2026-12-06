@@ -32,9 +32,17 @@ data class Item(
     val state: Int = State.SYNCED,
     val localPath: String? = null,
     val editedAt: Long? = null,
+    /** View only, never stored or sent: the message is encrypted, and [text] holds its decrypted text... */
+    val encrypted: Boolean = false,
+    /** ...or null when it could not be decrypted (no or wrong password). */
+    val locked: Boolean = false,
+    /** View only: decryptable, but hidden behind a placeholder until the user reveals it ([text] is null meanwhile). */
+    val concealed: Boolean = false,
+    /** View only: the file's contents are encrypted too ([name], [mime], [size] and [text] are the real ones, decrypted). */
+    val fileEncrypted: Boolean = false,
 ) {
     val isFile get() = kind == "file"
-    val isImage get() = isFile && mime?.startsWith("image/") == true && mime != "image/svg+xml"
+    val isImage get() = isFile && mime?.startsWith("image/") == true
     val isVideo get() = isFile && mime?.startsWith("video/") == true
     val isAudio get() = isFile && mime?.startsWith("audio/") == true
     val isMedia get() = isVideo || isAudio

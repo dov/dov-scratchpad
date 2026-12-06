@@ -10,6 +10,8 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.alpha
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import com.dovgro.scratchpad.data.Item
 import com.dovgro.scratchpad.data.Repo
+import com.dovgro.scratchpad.data.Vault
 import com.dovgro.scratchpad.data.matches
 import com.dovgro.scratchpad.data.queryWords
 import com.dovgro.scratchpad.data.State
@@ -90,6 +93,9 @@ fun ChatScreen(
     val items by repo.items.collectAsState()
     val status by repo.status.collectAsState()
     val token by repo.token.collectAsState()
+    val encryptNew by repo.encryptNew.collectAsState()
+    val wipes by repo.wipes.collectAsState()
+    LaunchedEffect(wipes) { clearThumbs() }
     var showSettings by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<Item?>(null) }
     var viewerId by remember { mutableStateOf<String?>(null) }
@@ -101,6 +107,22 @@ fun ChatScreen(
     var pickedUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val context = LocalContext.current
     val focus = LocalFocusManager.current
+    val activity = context as androidx.fragment.app.FragmentActivity
+    val unlock = { unlockVault(activity, repo) }
+    val toggleEncrypt = { item: Item ->
+        if (item.isFile) {
+            val enc = !item.fileEncrypted
+            val go = { activity.lifecycleScope.launch { repo.reencode(item, enc) }; Unit }
+            if (enc && !repo.canEncrypt) {
+                if (repo.vaultEnabled.value) unlockVault(activity, repo, then = go)
+                else Toast.makeText(context, "Set an encryption password in the settings first", Toast.LENGTH_LONG).show()
+            } else go()
+        } else if (!item.encrypted && !repo.canEncrypt) {
+            // With the fingerprint lock on, unlock and then carry on with the encryption.
+            if (repo.vaultEnabled.value) unlockVault(activity, repo, then = { repo.edit(item, item.text, item.name, true) })
+            else Toast.makeText(context, "Set an encryption password in the settings first", Toast.LENGTH_LONG).show()
+        } else repo.edit(item, item.text, item.name, !item.encrypted)
+    }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) showVoice = true else Toast.makeText(context, "Microphone permission is needed to record", Toast.LENGTH_LONG).show()
     }
@@ -148,14 +170,22 @@ fun ChatScreen(
                             }
                         }
                         is Row.Msg -> Bubble(repo, row.item, onOpen = { if (row.item.isImage) viewerId = row.item.id else if (row.item.isVideo) playerId = row.item.id else onOpen(row.item) }, onShare = { onShare(row.item) },
-                            onCopy = { onCopy(row.item) }, onCopyImage = { onCopyImage(row.item) },
+                            onCopy = { onCopy(row.item) }, onUnlock = { unlockVault(activity, repo, row.item.id) }, onReveal = { repo.reveal(row.item.id) }, onHide = { repo.hide(row.item.id) }, onToggleEncrypt = { toggleEncrypt(row.item) }, onCopyImage = { onCopyImage(row.item) },
                             onSave = { onSave(row.item) }, onEdit = { editTarget = row.item }, onDelete = { confirmDelete = row.item })
                     }
                 }
             }
         }
         Composer(
-            onSend = { repo.addText(it) }, onDocument = onDocument, onLocation = onLocation,
+            encrypt = encryptNew, onEncrypt = { repo.encryptNew.value = it },
+            onSend = { text, encrypt ->
+                if (encrypt && !repo.canEncrypt) {
+                    if (repo.vaultEnabled.value) { Toast.makeText(context, "Unlock first, then send again", Toast.LENGTH_SHORT).show(); unlock() }
+                    else Toast.makeText(context, "Set an encryption password in the settings first", Toast.LENGTH_LONG).show()
+                    false
+                } else { repo.addText(text, encrypt); true }
+            },
+            onDocument = onDocument, onLocation = onLocation,
             hasMic = { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
             requestMic = { quickMicPermission.launch(Manifest.permission.RECORD_AUDIO) },
             onVoiceNote = { f -> scope.launch { withContext(Dispatchers.IO) { sendVoice(repo, f) } } },
@@ -171,7 +201,7 @@ fun ChatScreen(
         )
     }
     viewerId?.let { id ->
-        val images = shown.filter { it.isImage && it.state != State.FAILED }
+        val images = shown.filter { it.isImage && it.state != State.FAILED && !it.concealed && !it.locked }
         if (images.none { it.id == id }) viewerId = null
         else ImageViewer(repo, images, id, onShare = onShare, onClose = { viewerId = null })
     }
@@ -197,16 +227,28 @@ fun ChatScreen(
     editTarget?.let { item ->
         var name by remember(item.id) { mutableStateOf(item.name ?: "") }
         var text by remember(item.id) { mutableStateOf(item.text ?: "") }
+        var encrypt by remember(item.id) { mutableStateOf(item.encrypted) }
         AlertDialog(
             onDismissRequest = { editTarget = null },
             title = { Text("Edit") },
             text = {
-                if (item.isFile) NameNoteFields(name, { name = it }, text, { text = it })
-                else OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), maxLines = 10,
-                    textStyle = TextStyle(textDirection = TextDirection.Content))
+                Column {
+                    if (item.isFile) NameNoteFields(name, { name = it }, text, { text = it })
+                    else OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), maxLines = 10,
+                        textStyle = TextStyle(textDirection = TextDirection.Content))
+                    if (!item.isFile) Row(Modifier.fillMaxWidth().clickable { encrypt = !encrypt }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(encrypt, { encrypt = it })
+                        Text("Encrypt 🔒")
+                    }
+                }
             },
             confirmButton = {
-                TextButton(enabled = item.isFile || text.isNotBlank(), onClick = { repo.edit(item, text, name); editTarget = null }) { Text("Save") }
+                TextButton(enabled = item.isFile || text.isNotBlank(), onClick = {
+                    if (encrypt && !repo.canEncrypt) {
+                        if (repo.vaultEnabled.value) unlockVault(activity, repo, then = { repo.edit(item, text, name, true); editTarget = null })
+                        else Toast.makeText(context, "Set an encryption password in the settings first", Toast.LENGTH_LONG).show()
+                    } else { repo.edit(item, text, name, encrypt); editTarget = null }
+                }) { Text("Save") }
             },
             dismissButton = { TextButton({ editTarget = null }) { Text("Cancel") } },
         )
@@ -234,6 +276,50 @@ private fun SearchIcon() {
         drawCircle(Color.White, r, c, style = Stroke(stroke))
         val d = r * 0.72f
         drawLine(Color.White, Offset(c.x + d, c.y + d), Offset(size.width * 0.9f, size.height * 0.9f), stroke, StrokeCap.Round)
+    }
+}
+
+/** A white cogwheel (eight teeth and a hole), drawn like [SearchIcon] because the ⚙ glyph renders as a ring with a dot. */
+@Composable
+private fun SettingsIcon() {
+    Canvas(Modifier.size(24.dp)) {
+        val c = Offset(size.width / 2, size.height / 2)
+        val tip = size.width * 0.48f
+        val body = size.width * 0.35f
+        fun pt(deg: Float, r: Float): Offset {
+            val a = Math.toRadians(deg.toDouble())
+            return Offset(c.x + r * Math.cos(a).toFloat(), c.y + r * Math.sin(a).toFloat())
+        }
+        val gear = Path().apply {
+            fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+            for (i in 0 until 8) {
+                val a = i * 45f
+                val p = listOf(pt(a - 13f, body), pt(a - 9f, tip), pt(a + 9f, tip), pt(a + 13f, body))
+                if (i == 0) moveTo(p[0].x, p[0].y) else lineTo(p[0].x, p[0].y)
+                p.drop(1).forEach { lineTo(it.x, it.y) }
+            }
+            close()
+            addOval(androidx.compose.ui.geometry.Rect(c, size.width * 0.15f))
+        }
+        drawPath(gear, Color.White)
+    }
+}
+
+/** An eye (crossed out while the text is shown), for revealing a password. */
+@Composable
+private fun EyeIcon(crossed: Boolean, color: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val w = size.width; val h = size.height
+        val stroke = 1.8.dp.toPx()
+        val eye = Path().apply {
+            moveTo(w * 0.04f, h / 2)
+            quadraticTo(w / 2, h * 0.02f, w * 0.96f, h / 2)
+            quadraticTo(w / 2, h * 0.98f, w * 0.04f, h / 2)
+            close()
+        }
+        drawPath(eye, color, style = Stroke(stroke, join = StrokeJoin.Round))
+        drawCircle(color, w * 0.15f, Offset(w / 2, h / 2))
+        if (crossed) drawLine(color, Offset(w * 0.15f, h * 0.9f), Offset(w * 0.85f, h * 0.1f), stroke, StrokeCap.Round)
     }
 }
 
@@ -278,7 +364,7 @@ private fun TopBar(
             )
             Spacer(Modifier.width(12.dp))
             TextButton(onSearch) { SearchIcon() }
-            TextButton(onSettings) { Text("⚙", color = Color.White, fontSize = 20.sp) }
+            TextButton(onSettings) { SettingsIcon() }
         }
     }
 }
@@ -351,7 +437,7 @@ private fun AttachOption(label: String, color: Color, glyph: AttachGlyph, onClic
 }
 
 @Composable
-private fun Composer(onSend: (String) -> Unit, onDocument: () -> Unit, onPhoto: () -> Unit, onLocation: () -> Unit, onVoice: () -> Unit,
+private fun Composer(encrypt: Boolean, onEncrypt: (Boolean) -> Unit, onSend: (String, Boolean) -> Boolean, onDocument: () -> Unit, onPhoto: () -> Unit, onLocation: () -> Unit, onVoice: () -> Unit,
                      hasMic: () -> Boolean, requestMic: () -> Unit, onVoiceNote: (java.io.File) -> Unit) {
     var text by remember { mutableStateOf("") }
     val ctx = LocalContext.current
@@ -397,7 +483,10 @@ private fun Composer(onSend: (String) -> Unit, onDocument: () -> Unit, onPhoto: 
                 focusedContainerColor = MaterialTheme.colorScheme.background, unfocusedContainerColor = MaterialTheme.colorScheme.background,
             ),
         )
-        if (text.isNotBlank()) FilledIconButton({ onSend(text); text = "" }, Modifier.padding(start = 6.dp, bottom = 4.dp)) {
+        if (!recording) TextButton({ onEncrypt(!encrypt) }, Modifier.padding(start = 2.dp)) {
+            Text(if (encrypt) "🔒" else "🔓", fontSize = 20.sp, modifier = Modifier.alpha(if (encrypt) 1f else 0.45f))
+        }
+        if (text.isNotBlank()) FilledIconButton({ if (onSend(text, encrypt)) text = "" }, Modifier.padding(start = 6.dp, bottom = 4.dp)) {
             Text("➤", color = Color.White)
         } else Box(
             Modifier.padding(start = 6.dp, bottom = 4.dp).size(40.dp)
@@ -434,10 +523,37 @@ private fun Composer(onSend: (String) -> Unit, onDocument: () -> Unit, onPhoto: 
     }
 }
 
+/** Asks for the fingerprint and, when it passes, makes the encryption password available until the app locks again. */
+private fun unlockVault(activity: androidx.fragment.app.FragmentActivity, repo: Repo, reveal: String? = null, then: (() -> Unit)? = null) {
+    val blob = repo.vaultBlob() ?: return
+    Vault.unlock(activity, blob, onDone = { repo.unlock(it); reveal?.let(repo::reveal); then?.invoke() }, onInvalid = { repo.dropVault() },
+        onFail = { Toast.makeText(activity, it, Toast.LENGTH_LONG).show() })
+}
+
 @Composable
 private fun SettingsDialog(repo: Repo, required: Boolean, onDismiss: () -> Unit) {
+    val activity = LocalContext.current as androidx.fragment.app.FragmentActivity
     var url by remember { mutableStateOf(repo.serverUrl.value) }
     var token by remember { mutableStateOf(repo.token.value) }
+    val vaultOn = repo.vaultEnabled.value
+    // With the fingerprint on, the password is not shown: leave the field empty to keep it.
+    var encPw by remember { mutableStateOf(if (vaultOn) "" else repo.encPassword.value) }
+    var fingerprint by remember { mutableStateOf(vaultOn) }
+    var showPw by remember { mutableStateOf(false) }
+    var showToken by remember { mutableStateOf(false) }
+    val canFingerprint = remember { Vault.available(activity) }
+    fun finish() { repo.saveSettings(url, token); onDismiss() }
+    fun toast(m: String) = Toast.makeText(activity, m, Toast.LENGTH_LONG).show()
+    fun save() {
+        val pw = encPw.ifEmpty { repo.encPassword.value }        // blank: keep the current one, if it is known
+        when {
+            fingerprint && canFingerprint && pw.isNotEmpty() && (encPw.isNotEmpty() || !vaultOn) ->
+                Vault.enroll(activity, pw, onDone = { repo.setPassword(pw, it); finish() }, onFail = { toast(it) })
+            fingerprint && vaultOn && encPw.isEmpty() -> finish()           // nothing changed
+            !fingerprint && vaultOn && pw.isEmpty() -> toast("Unlock first (or type the password) to turn the fingerprint off")
+            else -> { if (encPw.isNotEmpty() || vaultOn != fingerprint || repo.encPassword.value.isNotEmpty()) repo.setPassword(pw); finish() }
+        }
+    }
     AlertDialog(
         onDismissRequest = { if (!required) onDismiss() },
         title = { Text(if (required) "Sign in" else "Settings") },
@@ -445,12 +561,24 @@ private fun SettingsDialog(repo: Repo, required: Boolean, onDismiss: () -> Unit)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(url, { url = it }, label = { Text("Server") }, singleLine = true)
                 OutlinedTextField(token, { token = it }, label = { Text("Access token") }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation())
+                    visualTransformation = if (showToken) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton({ showToken = !showToken }) { EyeIcon(showToken, MaterialTheme.colorScheme.onSurfaceVariant) }
+                    })
+                OutlinedTextField(encPw, { encPw = it }, label = { Text("Encryption password") }, singleLine = true,
+                    visualTransformation = if (showPw) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton({ showPw = !showPw }) { EyeIcon(showPw, MaterialTheme.colorScheme.onSurfaceVariant) }
+                    },
+                    placeholder = { if (vaultOn) Text("protected by fingerprint") },
+                    supportingText = { Text("Used for 🔒 messages, on every device. If it is lost or changed, messages encrypted with the old one cannot be read.") })
+                if (canFingerprint) Row(Modifier.fillMaxWidth().clickable { fingerprint = !fingerprint }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(fingerprint, { fingerprint = it })
+                    Text("Unlock with fingerprint (locks after 5 minutes away)")
+                }
             }
         },
-        confirmButton = {
-            TextButton({ repo.saveSettings(url, token); onDismiss() }, enabled = token.isNotBlank()) { Text("Save") }
-        },
+        confirmButton = { TextButton({ save() }, enabled = token.isNotBlank()) { Text("Save") } },
         dismissButton = if (required) null else ({ TextButton(onDismiss) { Text("Cancel") } }),
     )
 }

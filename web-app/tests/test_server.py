@@ -118,6 +118,18 @@ class ServerTest(unittest.TestCase):
         self.j("DELETE", "/api/items/" + iid)
         self.assertEqual(self.req("GET", "/api/blobs/" + sha)[0].status, 404)
 
+    def test_svg_served_inline_but_sandboxed(self):
+        data = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+        sha = hashlib.sha256(data).hexdigest()
+        self.j("PUT", "/api/blobs/" + sha, raw=data)
+        item = {"id": str(uuid.uuid4()), "kind": "file", "name": "a.svg", "mime": "image/svg+xml",
+                "size": len(data), "sha256": sha, "created_at": 1}
+        self.assertEqual(self.j("POST", "/api/items", item)[0], 201)
+        r, body = self.req("GET", "/api/blobs/" + sha)
+        self.assertEqual(body, data)
+        self.assertTrue(r.getheader("Content-Disposition").startswith("inline"))
+        self.assertIn("sandbox", r.getheader("Content-Security-Policy"))
+
     def test_post_blob_and_size_limit(self):
         data = b"hello"
         s, r = self.j("POST", "/api/blobs", raw=data)
