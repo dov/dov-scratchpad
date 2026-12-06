@@ -15,6 +15,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
@@ -64,10 +67,26 @@ private fun List<Block>.numberOf(i: Int): Int {
 
 @Composable
 private fun ListItem(marker: String, runs: List<Run>, linkColor: androidx.compose.ui.graphics.Color, codeBg: androidx.compose.ui.graphics.Color, onLongClick: (String?) -> Unit) {
-    Row(Modifier.fillMaxWidth()) {
-        Text(marker, Modifier.widthIn(min = 22.dp), fontSize = 16.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
-        Box(Modifier.weight(1f)) { Line(runs, linkColor, codeBg, onLongClick) }
+    // The marker goes on the side the item's text starts from, so Hebrew/Arabic items get it on the right.
+    val dir = if (startsRtl(runs)) LayoutDirection.Rtl else LayoutDirection.Ltr
+    CompositionLocalProvider(LocalLayoutDirection provides dir) {
+        Row(Modifier.fillMaxWidth()) {
+            Text(marker, Modifier.widthIn(min = 22.dp), fontSize = 16.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface,
+                style = TextStyle(textDirection = TextDirection.Ltr))
+            Box(Modifier.weight(1f)) { Line(runs, linkColor, codeBg, onLongClick) }
+        }
     }
+}
+
+/** True when the first strong (letter) character of the runs is right-to-left. */
+private fun startsRtl(runs: List<Run>): Boolean {
+    for (r in runs) for (c in r.text) {
+        when (Character.getDirectionality(c)) {
+            Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
+        }
+    }
+    return false
 }
 
 @Composable
