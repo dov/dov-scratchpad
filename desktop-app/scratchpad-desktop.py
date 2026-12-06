@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QSettings, QTimer, QUrl, Qt
-from PySide6.QtGui import QAction, QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -37,6 +37,15 @@ def resolve_url(arg):
     return DEFAULT_URL
 
 
+class _LinkOpener(QWebEnginePage):
+    """Throwaway page for popups: whatever it is asked to load goes to the default browser."""
+    def acceptNavigationRequest(self, url, nav_type, is_main):
+        if url.scheme() in ("http", "https", "mailto"):
+            QDesktopServices.openUrl(url)
+        QTimer.singleShot(0, self.view_.deleteLater)
+        return False
+
+
 class Page(QWebEnginePage):
     def __init__(self, profile, origin, parent=None):
         super().__init__(profile, parent)
@@ -51,13 +60,16 @@ class Page(QWebEnginePage):
             perm.deny()
 
     def createWindow(self, _type):   # target=_blank etc: open in the default browser
-        helper = QWebEnginePage(self)
-        helper.urlChanged.connect(lambda u: (__import__("webbrowser").open(u.toString()), helper.deleteLater()))
+        # A page only starts loading once it is attached to a view, so give it a hidden one.
+        view = QWebEngineView()
+        helper = _LinkOpener(self.profile(), view)
+        view.setPage(helper)
+        helper.view_ = view
         return helper
 
     def acceptNavigationRequest(self, url, nav_type, is_main):
-        if is_main and url.host() and url.host() != self.origin.host():
-            __import__("webbrowser").open(url.toString())
+        if is_main and url.scheme() in ("http", "https", "mailto") and url.host() != self.origin.host():
+            QDesktopServices.openUrl(url)
             return False
         return super().acceptNavigationRequest(url, nav_type, is_main)
 
