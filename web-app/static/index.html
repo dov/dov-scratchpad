@@ -24,7 +24,7 @@
   header h1 { flex: 0 0 auto !important; }
   header button { background: none; border: 1px solid #fff8; color: #fff; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
   #list { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
-  .msg { align-self: flex-start; max-width: min(640px, 92%); background: var(--bubble); border-radius: 12px; padding: 8px 12px; box-shadow: 0 1px 2px #0002; overflow-wrap: anywhere; }
+  .msg { align-self: flex-start; position: relative; max-width: min(640px, calc(100% - 34px)); background: var(--bubble); border-radius: 12px; padding: 8px 12px; box-shadow: 0 1px 2px #0002; overflow-wrap: anywhere; }
   .msg .text { text-align: start; }
   .msg .text .para { white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; min-height: 1.4em; }
   .msg .file a, .msg .file span { unicode-bidi: plaintext; }
@@ -42,9 +42,6 @@
   .msg .file { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
   .msg .file a { color: var(--accent); font-weight: 600; }
   .msg .meta { font-size: 12px; color: var(--muted); margin-top: 4px; display: flex; gap: 10px; align-items: center; }
-  .msg .meta button { background: none; border: none; color: var(--muted); cursor: pointer; padding: 0; font-size: 12px; }
-  .msg .meta button:hover { color: var(--danger); }
-  .msg .meta button.edit:hover { color: var(--fg); }
   .msg .edited { font-size: 12px; font-style: italic; color: var(--muted); }
   .msg .editor { display: flex; flex-direction: column; gap: 6px; min-width: min(420px, 70vw); }
   .msg .editor input, .msg .editor textarea { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); unicode-bidi: plaintext; text-align: start; }
@@ -52,9 +49,10 @@
   .msg .editor button { font: inherit; font-size: 13px; padding: 3px 12px; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--fg); cursor: pointer; }
   .msg .editor button.save { background: var(--accent); border-color: var(--accent); color: #fff; }
   .msg.pending { opacity: .6; }
-  .imgbar { position: relative; display: flex; justify-content: flex-end; margin-bottom: 4px; }
-  .imgbar > button { background: none; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); font: inherit; font-size: 12px; padding: 1px 10px; cursor: pointer; }
-  .imgbar > button:hover, .imgbar > button[aria-expanded=true] { color: var(--fg); background: var(--bg); }
+  .msg > .more { position: absolute; left: 100%; top: 50%; transform: translateY(-50%); margin-left: 2px; }
+  .msg > .more > button { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 18px; line-height: 1; padding: 0 6px; border-radius: 6px; }
+  .msg > .more > button:hover, .msg > .more > button[aria-expanded=true] { color: var(--fg); background: var(--bg); }
+  .popup.up { top: auto; bottom: 100%; }
   .popup { position: absolute; top: 100%; right: 0; z-index: 10; min-width: 150px; background: var(--bubble); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px #0004; overflow: hidden; }
   .popup button { display: block; width: 100%; text-align: start; background: none; border: none; color: var(--fg); font: inherit; font-size: 14px; padding: 8px 14px; cursor: pointer; }
   .popup button:hover { background: var(--bg); }
@@ -99,15 +97,21 @@
   dialog#settings input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--bg); color: var(--fg); }
   dialog#settings p { font-size: 13px; color: var(--muted); margin: 6px 0 12px; }
   dialog#settings .row { display: flex; gap: 8px; justify-content: flex-end; }
+  dialog#settings #hideAll { margin-right: auto; }
+  dialog#settings #hideAll:disabled { opacity: .45; cursor: default; }
   dialog#settings button { font: inherit; padding: 4px 14px; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--fg); cursor: pointer; }
   dialog#settings button.save { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .pw { position: relative; display: block; }
+  .pw input { padding-right: 40px !important; }
+  #login .pw button.eye, dialog#settings .pw button.eye { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 34px; height: 30px; padding: 0; border: none; background: none; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
+  .pw button.eye[aria-pressed=true] { color: var(--accent) !important; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <div id="login" hidden>
   <h1>Dov Scratchpad</h1>
-  <input id="token" type="password" placeholder="Access token" autocomplete="current-password">
+  <div class="pw"><input id="token" type="password" placeholder="Access token" autocomplete="current-password"><button type="button" class="eye" aria-label="Show password" aria-pressed="false" title="Show password">👁</button></div>
   <button id="loginBtn">Sign in</button>
   <div class="err" id="loginErr"></div>
 </div>
@@ -145,9 +149,9 @@
 <dialog id="settings">
   <form method="dialog" id="settingsForm">
     <h2>Encryption password</h2>
-    <input id="encPw" type="password" autocomplete="off" placeholder="Password" aria-label="Encryption password">
+    <div class="pw"><input id="encPw" type="password" autocomplete="off" placeholder="Password" aria-label="Encryption password"><button type="button" class="eye" aria-label="Show password" aria-pressed="false" title="Show password">👁</button></div>
     <p>Used for 🔒 messages, on every device. It stays in this browser. If it is lost or changed, messages encrypted with the old one cannot be read.</p>
-    <div class="row"><button type="button" id="settingsCancel">Cancel</button><button type="submit" class="save">Save</button></div>
+    <div class="row"><button type="button" id="hideAll" title="Hide every decrypted message and file again (Ctrl+Shift+L)">Hide all decrypted</button><button type="button" id="settingsCancel">Cancel</button><button type="submit" class="save">Save</button></div>
   </form>
 </dialog>
 <div id="drop">Drop files to save</div>
@@ -250,6 +254,15 @@ async function decryptAll() {
 // What the page shows for an item: { text, encrypted, locked }.
 // Encrypted messages show a placeholder until revealed, and are hidden again when the page is hidden.
 const revealed = new Set();
+// Quick hide: every revealed message and file goes back behind its placeholder (also Ctrl+Shift+L, and the desktop tray menu).
+function hideAll() {
+  const any = revealed.size || plainBytes.size;
+  revealed.clear(); wipePlain(); render();
+  if (any) setStatus('decrypted messages hidden');
+}
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'l') { e.preventDefault(); hideAll(); }
+});
 document.addEventListener('visibilitychange', () => { if (document.hidden && (revealed.size || plainBytes.size)) { revealed.clear(); wipePlain(); render(); } });
 function view(it) {
   if (it.kind === 'file' && isEncF(it.text)) {     // the server's name and type are dummies; the real ones are inside
@@ -312,7 +325,17 @@ $('lock').onclick = () => {
   if (!lockOn && !crypt.pw) { setStatus('set an encryption password first (🔑)'); return openSettings(); }
   setLock(!lockOn);
 };
-function openSettings() { $('encPw').value = crypt.pw; $('settings').showModal(); $('encPw').focus(); }
+// Reveal eye on password inputs; the field is hidden again whenever it is reopened.
+function setReveal(btn, on) {
+  btn.previousElementSibling.type = on ? 'text' : 'password';
+  btn.setAttribute('aria-pressed', on); btn.title = btn.ariaLabel = on ? 'Hide password' : 'Show password';
+}
+document.querySelectorAll('.pw .eye').forEach(b => {
+  b.onmousedown = e => e.preventDefault();          // keep focus (and the caret) in the input
+  b.onclick = () => setReveal(b, b.getAttribute('aria-pressed') !== 'true');
+});
+$('hideAll').onclick = () => { hideAll(); $('settings').close(); };
+function openSettings() { $('hideAll').disabled = !(revealed.size || plainBytes.size); setReveal($('settings').querySelector('.eye'), false); $('encPw').value = crypt.pw; $('settings').showModal(); $('encPw').focus(); }
 $('settingsBtn').onclick = openSettings;
 $('settingsCancel').onclick = () => $('settings').close();
 $('settingsForm').onsubmit = async () => {
@@ -781,22 +804,36 @@ function downloadImage(it, url) {
   const a = el('a', { href: url, download: view(it).name || 'image' });
   document.body.append(a); a.click(); a.remove();
 }
-function imageMenu(it) {
+// The ⋮ menu at the end of a message's time row: every action for that message.
+function messageMenu(it, v, isImage) {
   const popup = el('div', { className: 'popup', hidden: true, role: 'menu' });
-  const btn = el('button', { type: 'button', textContent: 'Image ▾', title: 'Image actions' });
+  const btn = el('button', { type: 'button', textContent: '⋮', title: 'Actions' });
+  btn.setAttribute('aria-label', 'Message actions');
   btn.setAttribute('aria-haspopup', 'menu'); btn.setAttribute('aria-expanded', 'false');
   const item = (label, fn, cls = '') => popup.append(el('button', { type: 'button', role: 'menuitem', className: cls, textContent: label,
     onclick: e => { e.stopPropagation(); closePopup(); fn(); } }));
-  item('Copy', async () => copyImage(it, await imageSrc(it)));
-  item('Download', async () => downloadImage(it, await imageSrc(it)));
+  const idle = !editing.has(it.id) && !v.locked;
+  if (isImage) {
+    item('Copy image', async () => copyImage(it, await imageSrc(it)));
+    item('Download', async () => downloadImage(it, await imageSrc(it)));
+  } else if (v.text) item('Copy', () => copyText(v.text));
+  if (v.encrypted && !v.locked && !v.concealed) item('Hide 🔒', () => { revealed.delete(it.id); wipePlain(); render(); });
+  if (it.kind === 'file' && idle && !/^(audio|video)\//.test(v.mime || ''))
+    item(v.fileEnc ? 'Remove encryption' : 'Encrypt 🔒', () => reencodeFile(it, !v.fileEnc));
+  if (it.kind !== 'file' && v.text && idle) item(v.encrypted ? 'Remove encryption' : 'Encrypt 🔒', () => saveEdit(it, v.text, it.name, !v.encrypted));
+  if (idle && !v.concealed) item('Edit', () => { editing.add(it.id); render(); });
   item('Delete', () => deleteItem(it.id), 'danger');
   btn.onclick = e => {
     e.stopPropagation();
     const wasOpen = openPopup && openPopup.popup === popup;
     closePopup();
-    if (!wasOpen) { popup.hidden = false; btn.setAttribute('aria-expanded', 'true'); openPopup = { popup, btn }; }
+    if (wasOpen) return;
+    popup.hidden = false;
+    const list = $('list').getBoundingClientRect(), r = popup.getBoundingClientRect();   // flip upwards when there is no room below
+    popup.classList.toggle('up', r.bottom > list.bottom && btn.getBoundingClientRect().top - r.height > list.top);
+    btn.setAttribute('aria-expanded', 'true'); openPopup = { popup, btn };
   };
-  return el('div', { className: 'imgbar' }, btn, popup);
+  return el('div', { className: 'more' }, btn, popup);
 }
 
 function renderItem(it) {
@@ -820,7 +857,6 @@ function renderItem(it) {
       } else if (t.startsWith('image/')) {
         const img = el('img', { alt: v.name });
         imageSrc(it).then(u => { img.src = u; }, () => { img.alt = 'cannot decrypt'; });
-        box.append(imageMenu(it));
         box.append(el('a', { onclick: e => { e.preventDefault(); openViewer(it.id); } }, img));   // no href: nothing to open as a page
       } else {
         const a = el('a', { href: '#', textContent: v.name, onclick: async e => {
@@ -835,7 +871,6 @@ function renderItem(it) {
       }
     } else {
       if (url && t.startsWith('image/')) {
-        box.append(imageMenu(it));
         box.append(el('a', { href: url, target: '_blank', onclick: e => {
           if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;   // let "open in new tab" still work
           e.preventDefault(); openViewer(it.id);
@@ -850,6 +885,7 @@ function renderItem(it) {
     }
   }
   if (editing.has(it.id) && !v.locked && !v.concealed) box.append(editor(it));
+  else if (v.concealed && v.fileEnc) { /* the file's own placeholder above already reveals the caption too */ }
   else if (v.concealed) box.append(el('div', { className: 'text concealed', textContent: '🔒 «encrypted» (click to reveal)',
     onclick: () => { revealed.add(it.id); render(); } }));
   else if (v.locked && !v.fileEnc) box.append(el('div', { className: 'text', textContent: v.loading ? '🔒 …' :
@@ -860,22 +896,13 @@ function renderItem(it) {
   }
   if (it.edited_at && !editing.has(it.id)) box.append(el('div', { className: 'edited', textContent: 'edited at ' + stamp(it.edited_at) }));
   const meta = el('div', { className: 'meta' });
-  if (v.encrypted && !v.locked) meta.append('🔒');
-  meta.append(new Date(it.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-  if (it.kind === 'file') meta.append(human(v.size));
-  if (it.pending) meta.append('sending…');
-  else {
-    if (v.text) meta.append(el('button', { textContent: 'copy', onclick: () => copyText(v.text) }));
-    if (v.encrypted && !v.locked && !v.concealed) meta.append(el('button', { textContent: 'hide 🔒', onclick: () => { revealed.delete(it.id); wipePlain(); render(); } }));
-    if (it.kind === 'file' && !v.locked && !editing.has(it.id) && !/^(audio|video)\//.test(v.mime || '')) meta.append(el('button', {
-      textContent: v.fileEnc ? 'remove encryption' : 'encrypt 🔒', title: v.fileEnc ? 'Store this file unencrypted' : 'Encrypt this file',
-      onclick: () => reencodeFile(it, !v.fileEnc) }));
-    if (it.kind !== 'file' && v.text && !v.locked && !editing.has(it.id)) meta.append(el('button', { textContent: v.encrypted ? 'remove encryption' : 'encrypt 🔒',
-      title: v.encrypted ? 'Store this message as plain text' : 'Encrypt this message', onclick: () => saveEdit(it, v.text, it.name, !v.encrypted) }));
-    if (!editing.has(it.id) && !v.locked && !v.concealed) meta.append(el('button', { className: 'edit', textContent: 'edit', onclick: () => { editing.add(it.id); render(); } }));
-    if (!isImage) meta.append(el('button', { textContent: 'delete', onclick: () => deleteItem(it.id) }));   // images have it in their menu
-  }
+  const part = t => meta.append(el('span', { textContent: t }));   // separate boxes, so the row's gap applies
+  if (v.encrypted && !v.locked) part('🔒');
+  part(new Date(it.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  if (it.kind === 'file') part(human(v.size));
+  if (it.pending) part('sending…');
   box.append(meta);
+  if (!it.pending) box.append(messageMenu(it, v, isImage));
   return box;
 }
 // Cards are kept between renders and only created, replaced or removed when something changed,

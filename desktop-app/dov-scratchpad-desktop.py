@@ -122,7 +122,7 @@ class Window(QMainWindow):
         self.tray = QSystemTrayIcon(self.icon, self)
         self.tray.setToolTip("Dov Scratchpad")
         menu = QMenu()
-        for text, fn in (("Show / hide", self.toggle), ("Reload", self.view.reload), ("Quit", self.quit)):
+        for text, fn in (("Show / hide", self.toggle), ("Hide decrypted messages", self.hide_decrypted), ("Reload", self.view.reload), ("Quit", self.quit)):
             a = QAction(text, menu)
             a.triggered.connect(fn)
             menu.addAction(a)
@@ -130,6 +130,9 @@ class Window(QMainWindow):
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(lambda r: self.toggle() if r in (QSystemTrayIcon.Trigger, QSystemTrayIcon.MiddleClick) else None)
         self.tray.show()
+
+    def hide_decrypted(self):   # same as Ctrl+Shift+L in the page
+        self.view.page().runJavaScript("if (typeof hideAll === 'function') hideAll();")
 
     def zoom(self, d):
         self.view.setZoomFactor(max(0.5, min(3.0, self.view.zoomFactor() + d)))

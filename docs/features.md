@@ -57,9 +57,11 @@ Like `org-encrypt-entry` in Emacs, a message can be encrypted so that only your 
 * **Password.** Set one *encryption password* in the settings (Android: ⚙, web: 🔑) and use the same one on every
   device. It is stored on the device only, never sent to the server.
 * **New message.** Tap the 🔓 next to the send button to turn it into 🔒; messages sent while it is on are encrypted.
-* **Existing message.** Long-press it (Android) or use the buttons under it (web): *Encrypt*, *Remove encryption*, *Hide*. Or *Edit* it and tick or untick **Encrypt**.
+* **Existing message.** Long-press it (Android) or use the ⋮ menu beside it (web): *Encrypt*, *Remove encryption*, *Hide*. Or *Edit* it and tick or untick **Encrypt**.
 * **Hidden until you ask.** An encrypted message shows the placeholder *🔒 «encrypted»*; tap (click) it to reveal
   the text. Revealed messages are hidden again when the app goes to the background (or the web page is hidden).
+  On the web and desktop, **Ctrl+Shift+L** (or *Hide all decrypted* in the 🔑 dialog, or the desktop tray menu) hides
+  everything revealed at once.
   Hidden messages are not found by search. The server and its backups only hold the ciphertext.
 * **Lost or changed password.** Messages encrypted with the old password show as *🔒 «encrypted»* with no way to reveal them, and cannot be
   read or edited (they can still be deleted). Setting the old password again unlocks them.
